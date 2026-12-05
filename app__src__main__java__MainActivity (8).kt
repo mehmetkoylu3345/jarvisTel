@@ -1,0 +1,1599 @@
+package com.jarvis.app
+
+import android.Manifest
+import android.app.Activity
+import android.app.AlarmManager
+import android.app.AlertDialog
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.ContentUris
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.SharedPreferences
+import android.content.pm.PackageManager
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
+import android.location.Location
+import android.location.LocationManager
+import android.media.AudioManager
+import android.net.Uri
+import android.os.BatteryManager
+import android.os.Build
+import android.os.Bundle
+import android.provider.AlarmClock
+import android.provider.CalendarContract
+import android.provider.ContactsContract
+import android.provider.MediaStore
+import android.provider.Settings
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import android.text.InputType
+import android.view.Gravity
+import android.view.KeyEvent
+import android.view.View
+import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
+import android.widget.CheckBox
+import android.widget.EditText
+import android.widget.HorizontalScrollView
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+
+class MainActivity : Activity(), TextToSpeech.OnInitListener {
+
+    private companion object {
+        const val DEF_URL = "https://api.groq.com/openai/v1"
+        const val DEF_MODEL = "openai/gpt-oss-120b"
+    }
+
+    private val cBg1 = Color.parseColor("#0A0F1F")
+    private val cBg2 = Color.parseColor("#111A35")
+    private val cCard = Color.parseColor("#17213F")
+    private val cStroke = Color.parseColor("#26325A")
+    private val cText = Color.parseColor("#EAF0FF")
+    private val cMut = Color.parseColor("#8A96B8")
+    private val cAcc1 = Color.parseColor("#6C8CFF")
+    private val cAcc2 = Color.parseColor("#35D0BA")
+    private val cAcc3 = Color.parseColor("#8A5CFF")
+    private val cRed1 = Color.parseColor("#FF5C7A")
+    private val cRed2 = Color.parseColor("#FF8E53")
+
+    private lateinit var prefs: SharedPreferences
+    private lateinit var chatBox: LinearLayout
+    private lateinit var scroll: ScrollView
+    private lateinit var status: TextView
+    private lateinit var micBtn: TextView
+    private lateinit var input: EditText
+    private var thinking: TextView? = null
+    private lateinit var subTitle: TextView
+    private var tts: TextToSpeech? = null
+    private var ttsReady = false
+    private var recognizer: SpeechRecognizer? = null
+    private var listening = false
+    @Volatile private var busy = false
+    private var torchOn = false
+    private val history = mutableListOf<Pair<String, String>>()
+    private val tr = Locale("tr", "TR")
+
+    // ------------------------------------------------------------ yaşam döngüsü
+
+    override fun onCreate(b: Bundle?) {
+        super.onCreate(b)
+        prefs = getSharedPreferences("jarvis", Context.MODE_PRIVATE)
+        tts = TextToSpeech(this, this)
+        buildUi()
+        if (prefs.getString("key2", "").isNullOrEmpty()) {
+            addBubble("Merhaba, ben MEM. Başlamak için sağ üstteki ⚙ menüsünden “Yapay zeka ayarları”nı aç ve API anahtarını gir.", false)
+        } else {
+            val n = nick()
+            addBubble(
+                if (n.isEmpty()) "Merhaba, ben MEM Personal Assistant. Sana nasıl yardımcı olabilirim?"
+                else "Merhaba, ben $n. Sana nasıl yardımcı olabilirim?",
+                false
+            )
+        }
+        if (prefs.getBoolean("wake_on", false) && !WakeService.running && WakeService.modelReady(this) &&
+            checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        ) {
+            try { WakeService.start(this) } catch (e: Exception) {}
+        }
+        handleLaunch(intent)
+    }
+
+    override fun onConfigurationChanged(c: android.content.res.Configuration) {
+        super.onConfigurationChanged(c)
+        val w = (resources.displayMetrics.widthPixels * 0.8).toInt()
+        for (i in 0 until chatBox.childCount) {
+            (chatBox.getChildAt(i) as? TextView)?.maxWidth = w
+        }
+        scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
+    }
+
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleLaunch(intent)
+    }
+
+    private fun handleLaunch(i: Intent?) {
+        val wake = i?.getBooleanExtra("wake", false) == true
+        val assist = i?.action == Intent.ACTION_ASSIST
+        if (!wake && !assist) return
+        if (wake && prefs.getBoolean("overlock", false) && Build.VERSION.SDK_INT >= 27) {
+            setShowWhenLocked(true)
+            setTurnScreenOn(true)
+        }
+        i?.removeExtra("wake")
+        window.decorView.postDelayed({
+            beep()
+            if (!listening && !busy) listen()
+        }, 700)
+    }
+
+    private fun beep() {
+        try {
+            android.media.ToneGenerator(AudioManager.STREAM_MUSIC, 70).startTone(android.media.ToneGenerator.TONE_PROP_ACK, 150)
+        } catch (e: Exception) {}
+    }
+
+    private fun nickRaw(): String = (prefs.getString("nick", "") ?: "").trim()
+
+    private fun nickVariants(): List<String> = nickRaw().split(",").map { it.trim() }.filter { it.isNotEmpty() }
+
+    private fun nick(): String = nickVariants().firstOrNull() ?: ""
+
+    private fun nickInfo(): String {
+        val n = nick()
+        return if (n.isEmpty()) "" else "Kullanıcı sana “$n” diye hitap eder; adını sorarsa MEM Personal Assistant olduğunu, takma adının $n olduğunu söyle."
+    }
+
+    private fun stripNick(q: String): String {
+        for (n in nickVariants()) {
+            val r = Regex("^\\s*(hey|hay|ey)?\\s*" + Regex.escape(n) + "\\s*[,.:!?]*\\s*", RegexOption.IGNORE_CASE)
+            val out = r.replaceFirst(q, "")
+            if (out != q && out.isNotBlank()) return out
+        }
+        return q
+    }
+
+    private fun refreshSubtitle() {
+        val n = nick()
+        subTitle.text = if (n.isEmpty()) "Personal Assistant" else "Personal Assistant · “$n”"
+    }
+
+    override fun onInit(s: Int) {
+        if (s == TextToSpeech.SUCCESS) {
+            tts?.language = tr
+            ttsReady = true
+            tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                override fun onStart(id: String?) {}
+                override fun onDone(id: String?) { WakeService.pauseFor(1500) }
+                override fun onError(id: String?) { WakeService.pauseFor(1500) }
+            })
+        }
+    }
+
+    override fun onDestroy() {
+        recognizer?.destroy()
+        tts?.shutdown()
+        super.onDestroy()
+    }
+
+    // ------------------------------------------------------------ arayüz
+
+    private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+
+    private fun oval(c1: Int, c2: Int): GradientDrawable {
+        val g = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(c1, c2))
+        g.shape = GradientDrawable.OVAL
+        return g
+    }
+
+    private fun pillBg(color: Int, stroke: Int, radius: Int): GradientDrawable {
+        val g = GradientDrawable()
+        g.setColor(color)
+        g.setStroke(dp(1), stroke)
+        g.cornerRadius = dp(radius).toFloat()
+        return g
+    }
+
+    private fun buildUi() {
+        window.statusBarColor = cBg1
+        window.navigationBarColor = cBg2
+        val mp = ViewGroup.LayoutParams.MATCH_PARENT
+        val wc = ViewGroup.LayoutParams.WRAP_CONTENT
+
+        val root = LinearLayout(this)
+        root.orientation = LinearLayout.VERTICAL
+        root.background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(cBg1, cBg2))
+        root.fitsSystemWindows = true
+
+        // üst bölüm
+        val header = LinearLayout(this)
+        header.orientation = LinearLayout.HORIZONTAL
+        header.gravity = Gravity.CENTER_VERTICAL
+        header.setPadding(dp(18), dp(12), dp(10), dp(8))
+
+        val logo = TextView(this)
+        logo.text = "M"
+        logo.setTextColor(Color.WHITE)
+        logo.textSize = 20f
+        logo.typeface = Typeface.DEFAULT_BOLD
+        logo.gravity = Gravity.CENTER
+        logo.background = oval(cAcc1, cAcc2)
+        logo.layoutParams = LinearLayout.LayoutParams(dp(44), dp(44))
+
+        val titles = LinearLayout(this)
+        titles.orientation = LinearLayout.VERTICAL
+        titles.setPadding(dp(12), 0, 0, 0)
+        titles.layoutParams = LinearLayout.LayoutParams(0, wc, 1f)
+        val title = TextView(this)
+        title.text = "MEM"
+        title.textSize = 20f
+        title.typeface = Typeface.DEFAULT_BOLD
+        title.letterSpacing = 0.12f
+        title.setTextColor(cText)
+        subTitle = TextView(this)
+        val sub = subTitle
+        sub.text = "Personal Assistant"
+        sub.textSize = 12f
+        sub.setTextColor(cMut)
+        titles.addView(title)
+        titles.addView(sub)
+
+        val gear = TextView(this)
+        gear.text = "⚙"
+        gear.textSize = 24f
+        gear.setTextColor(cMut)
+        gear.setPadding(dp(12), dp(8), dp(12), dp(8))
+        gear.setOnClickListener { showMenu() }
+
+        header.addView(logo)
+        header.addView(titles)
+        header.addView(gear)
+
+        // hızlı komutlar
+        val chipsScroll = HorizontalScrollView(this)
+        chipsScroll.isHorizontalScrollBarEnabled = false
+        val chips = LinearLayout(this)
+        chips.orientation = LinearLayout.HORIZONTAL
+        chips.setPadding(dp(14), dp(4), dp(14), dp(8))
+        fun chip(label: String, onTap: () -> Unit) {
+            val c = TextView(this)
+            c.text = label
+            c.textSize = 13f
+            c.setTextColor(cText)
+            c.setPadding(dp(14), dp(8), dp(14), dp(8))
+            c.background = pillBg(cCard, cStroke, 20)
+            val lp = LinearLayout.LayoutParams(wc, wc)
+            lp.rightMargin = dp(8)
+            c.layoutParams = lp
+            c.setOnClickListener { onTap() }
+            chips.addView(c)
+        }
+        chip("☀️ Hava") { quickTool("Bugün hava nasıl?", "weather", "") }
+        chip("📰 Teknoloji") { quickTool("Teknoloji dünyasındaki son gelişmeleri özetle", "news", "teknoloji") }
+        chip("💵 Dolar/TL") { quickTool("Dolar TL kuru ne kadar?", "rate", "USD/TRY") }
+        chip("🕌 Namaz") { quickTool("Namaz vakitleri ne zaman?", "prayer", "") }
+        chip("📅 Bugün") { quickTool("Bugün takvimimde ne var?", "calendar_read", "bugün") }
+        chip("🔋 Pil") { quickTool("Pil durumum nasıl?", "battery", "") }
+        chip("💡 Fener") { toggleTorch() }
+        chip("📍 Eczane") {
+            quickAction(
+                "En yakın eczaneleri bul",
+                "Yakındaki eczaneleri haritada açıyorum.",
+                JSONObject().put("type", "maps").put("query", "eczane")
+            )
+        }
+        chipsScroll.addView(chips)
+
+        // sohbet alanı
+        chatBox = LinearLayout(this)
+        chatBox.orientation = LinearLayout.VERTICAL
+        chatBox.setPadding(dp(14), dp(6), dp(14), dp(6))
+        scroll = ScrollView(this)
+        scroll.addView(chatBox)
+        scroll.layoutParams = LinearLayout.LayoutParams(mp, 0, 1f)
+
+        status = TextView(this)
+        status.text = "Hazır"
+        status.textSize = 12f
+        status.gravity = Gravity.CENTER
+        status.setTextColor(cMut)
+        status.setPadding(0, dp(2), 0, dp(2))
+
+        // alt çubuk
+        val bar = LinearLayout(this)
+        bar.orientation = LinearLayout.HORIZONTAL
+        bar.gravity = Gravity.CENTER_VERTICAL
+        bar.setPadding(dp(12), dp(4), dp(12), dp(12))
+
+        val pill = LinearLayout(this)
+        pill.orientation = LinearLayout.HORIZONTAL
+        pill.gravity = Gravity.CENTER_VERTICAL
+        pill.background = pillBg(cCard, cStroke, 28)
+        pill.setPadding(dp(18), 0, dp(6), 0)
+        pill.layoutParams = LinearLayout.LayoutParams(0, dp(52), 1f)
+
+        input = EditText(this)
+        input.hint = "Bir şey sor veya komut ver…"
+        input.setHintTextColor(cMut)
+        input.setTextColor(cText)
+        input.textSize = 15f
+        input.setBackgroundColor(Color.TRANSPARENT)
+        input.inputType = InputType.TYPE_CLASS_TEXT
+        input.imeOptions = EditorInfo.IME_ACTION_SEND
+        input.isSingleLine = true
+        input.layoutParams = LinearLayout.LayoutParams(0, mp, 1f)
+
+        val send = TextView(this)
+        send.text = "➤"
+        send.textSize = 20f
+        send.setTextColor(cAcc1)
+        send.setPadding(dp(12), dp(8), dp(12), dp(8))
+        val doSend = {
+            val t = input.text.toString()
+            input.setText("")
+            ask(t)
+        }
+        send.setOnClickListener { doSend() }
+        input.setOnEditorActionListener { _, _, _ -> doSend(); true }
+
+        pill.addView(input)
+        pill.addView(send)
+
+        micBtn = TextView(this)
+        micBtn.text = "🎙️"
+        micBtn.textSize = 24f
+        micBtn.gravity = Gravity.CENTER
+        micBtn.background = oval(cAcc1, cAcc2)
+        val mlp = LinearLayout.LayoutParams(dp(56), dp(56))
+        mlp.leftMargin = dp(10)
+        micBtn.layoutParams = mlp
+        micBtn.setOnClickListener { onMic() }
+
+        bar.addView(pill)
+        bar.addView(micBtn)
+
+        root.addView(header)
+        root.addView(chipsScroll)
+        root.addView(scroll)
+        root.addView(status)
+        root.addView(bar)
+        setContentView(root)
+        refreshSubtitle()
+    }
+
+    private fun addBubble(text: String, mine: Boolean): TextView {
+        val tv = TextView(this)
+        tv.text = text
+        tv.textSize = 15.5f
+        tv.setTextColor(if (mine) Color.WHITE else cText)
+        tv.setLineSpacing(0f, 1.15f)
+        tv.setPadding(dp(14), dp(10), dp(14), dp(10))
+        tv.maxWidth = (resources.displayMetrics.widthPixels * 0.8).toInt()
+        val r = dp(18).toFloat()
+        val s = dp(4).toFloat()
+        val g = if (mine) {
+            GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(cAcc1, cAcc3))
+        } else {
+            val d = GradientDrawable()
+            d.setColor(cCard)
+            d.setStroke(dp(1), cStroke)
+            d
+        }
+        g.cornerRadii = if (mine) floatArrayOf(r, r, r, r, s, s, r, r) else floatArrayOf(r, r, r, r, r, r, s, s)
+        tv.background = g
+        val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        lp.topMargin = dp(5)
+        lp.bottomMargin = dp(5)
+        lp.gravity = if (mine) Gravity.END else Gravity.START
+        tv.layoutParams = lp
+        chatBox.addView(tv)
+        scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
+        return tv
+    }
+
+    private fun log(who: String, t: String) {
+        runOnUiThread {
+            when (who) {
+                "Sen" -> addBubble(t, true)
+                "Hata" -> addBubble("⚠️ $t", false)
+                else -> addBubble(t, false)
+            }
+        }
+    }
+
+    private fun finishThinking(text: String) {
+        val t = thinking
+        if (t != null) {
+            t.text = text
+            thinking = null
+            scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
+        } else {
+            addBubble(text, false)
+        }
+    }
+
+    private fun setStatus(t: String) {
+        runOnUiThread { status.text = t }
+    }
+
+    private fun setMicActive(on: Boolean) {
+        runOnUiThread {
+            micBtn.background = if (on) oval(cRed1, cRed2) else oval(cAcc1, cAcc2)
+            micBtn.text = if (on) "⏹" else "🎙️"
+        }
+    }
+
+    private fun showMenu() {
+        val items = arrayOf(
+            "🔑  Yapay zeka ayarları",
+            "🗣️  Takma ad ve sesle uyandırma",
+            "🤖  Varsayılan asistan yap (güç tuşu / köşe)",
+            "♿  Erişilebilirlik hizmeti (MEM)",
+            "🔓  İzinleri ver (mikrofon, rehber, konum…)",
+            "🪟  Üstte göster izni",
+            "🔋  Pil kısıtlaması",
+            "🔆  Parlaklık ayarı izni",
+            "🧹  Sohbeti temizle"
+        )
+        AlertDialog.Builder(this)
+            .setTitle("Ayarlar")
+            .setItems(items) { _, w ->
+                when (w) {
+                    0 -> askKey()
+                    1 -> showWakeDialog()
+                    2 -> openAssistantSettings()
+                    3 -> startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                    4 -> askPerms()
+                    5 -> startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+                    6 -> startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                    7 -> startActivity(Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:$packageName")))
+                    8 -> {
+                        chatBox.removeAllViews()
+                        history.clear()
+                    }
+                }
+            }
+            .show()
+    }
+
+    private fun openAssistantSettings() {
+        log("MEM", "Açılan ekranda “Dijital asistan uygulaması” olarak MEM’i seç. Sonra güç tuşuna uzun basarak ya da ekranın köşesinden çekerek beni çağırabilirsin.")
+        try {
+            startActivity(Intent("android.settings.VOICE_INPUT_SETTINGS"))
+        } catch (e: Exception) {
+            try {
+                startActivity(Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS))
+            } catch (e2: Exception) {
+                startActivity(Intent(Settings.ACTION_SETTINGS))
+            }
+        }
+    }
+
+    private fun showWakeDialog() {
+        val pad = dp(16)
+        val box = LinearLayout(this)
+        box.orientation = LinearLayout.VERTICAL
+        box.setPadding(pad, pad / 2, pad, 0)
+        val nickEt = EditText(this)
+        nickEt.hint = "Takma ad (benzer yazımları virgülle ekle: sezar, sezer)"
+        nickEt.setText(nickRaw())
+        nickEt.isSingleLine = true
+        val cbWake = CheckBox(this)
+        cbWake.text = "Sesle uyandırmayı aç (arka planda sürekli dinler)"
+        cbWake.isChecked = prefs.getBoolean("wake_on", false)
+        val cbCharge = CheckBox(this)
+        cbCharge.text = "Yalnızca şarj olurken dinle (pil için önerilir)"
+        cbCharge.isChecked = prefs.getBoolean("charge_only", true)
+        val cbLock = CheckBox(this)
+        cbLock.text = "Kilit ekranındayken de çalış (güvenlik riski)"
+        cbLock.isChecked = prefs.getBoolean("overlock", false)
+        val info = TextView(this)
+        info.textSize = 12f
+        info.setPadding(0, dp(8), 0, 0)
+        info.text = wakeInfo()
+        box.addView(nickEt)
+        box.addView(cbWake)
+        box.addView(cbCharge)
+        box.addView(cbLock)
+        box.addView(info)
+        val h = android.os.Handler(android.os.Looper.getMainLooper())
+        val tick = object : Runnable {
+            override fun run() {
+                info.text = wakeInfo()
+                h.postDelayed(this, 700)
+            }
+        }
+        val dlg = AlertDialog.Builder(this)
+            .setTitle("Takma ad ve sesle uyandırma")
+            .setMessage("Takma adı sohbette de sesli konuşmada da kullanabilirsin. Sesle uyandırma için en az 3 harfli, ama tercihen 2 heceli ve ayırt edici bir ad seç. Bu pencere açıkken takma adı söyle: aşağıdaki “Son duyulan” satırı canlı güncellenir. Telefon adı farklı yazıyorsa, duyduğu yazımı da virgülle ekle.")
+            .setView(box)
+            .setPositiveButton("Kaydet") { _, _ ->
+                val n = nickEt.text.toString().trim()
+                prefs.edit()
+                    .putString("nick", n)
+                    .putBoolean("charge_only", cbCharge.isChecked)
+                    .putBoolean("overlock", cbLock.isChecked)
+                    .apply()
+                refreshSubtitle()
+                val wasOn = prefs.getBoolean("wake_on", false)
+                if (cbWake.isChecked && !wasOn) {
+                    confirmWake(n)
+                } else if (!cbWake.isChecked && wasOn) {
+                    prefs.edit().putBoolean("wake_on", false).apply()
+                    WakeService.stop(this)
+                    log("MEM", "Sesle uyandırma kapatıldı.")
+                } else {
+                    log("MEM", "Ayarlar kaydedildi.")
+                }
+            }
+            .setNegativeButton("İptal", null)
+            .create()
+        dlg.setOnDismissListener { h.removeCallbacks(tick) }
+        dlg.show()
+        h.post(tick)
+    }
+
+    private fun wakeInfo(): String =
+        "Durum: " + WakeService.state +
+            "\nUyanma sayısı: " + WakeService.wakeCount +
+            "\nSon duyulan: " + WakeService.lastHeard.ifEmpty { "—" }
+
+    private fun confirmWake(n: String) {
+        if (n.split(",").none { it.trim().length >= 3 }) {
+            log("MEM", "Sesle uyandırma için takma ad en az 3 harf olmalı. Ayarlardan daha uzun bir ad yaz.")
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("⚠️ Pil kullanımı artabilir")
+            .setMessage("Sesle uyandırma, mikrofonu arka planda sürekli açık tutar. Pil tüketimi artabilir (tahminen günde yüzde 5-15, bazı telefonlarda daha fazla), telefon ısınabilir ve yaklaşık 300 MB bellek kullanılır. Durum çubuğunda sürekli bir bildirim ve mikrofon göstergesi görünür. Ses cihazda işlenir, internete gönderilmez. İlk açılışta yaklaşık 37 MB Türkçe ses modeli indirilir. Devam edilsin mi?")
+            .setPositiveButton("Aç") { _, _ -> enableWake() }
+            .setNegativeButton("Vazgeç", null)
+            .show()
+    }
+
+    private fun enableWake() {
+        if (!Settings.canDrawOverlays(this)) {
+            AlertDialog.Builder(this)
+                .setTitle("Üstte göster izni")
+                .setMessage("Bu izin olmadan MEM seni duyunca ekranı kendisi açamaz; her seferinde “MEM seni duydu” bildirimine dokunman gerekir. İzin verip sesle uyandırmayı yeniden açmanı öneririm.")
+                .setPositiveButton("İzin ver") { _, _ ->
+                    startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+                }
+                .setNegativeButton("Yine de aç") { _, _ -> enableWake2() }
+                .show()
+            return
+        }
+        enableWake2()
+    }
+
+    private fun enableWake2() {
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            askPerms()
+            log("MEM", "Mikrofon izni verdikten sonra sesle uyandırmayı yeniden aç.")
+            return
+        }
+        if (WakeService.modelReady(this)) {
+            startWake()
+        } else {
+            log("MEM", "Türkçe ses modeli indiriliyor (yaklaşık 37 MB)…")
+            downloadModel { ok ->
+                if (ok) startWake() else log("Hata", "Model indirilemedi. İnternetini kontrol edip tekrar dene.")
+            }
+        }
+    }
+
+    private fun startWake() {
+        try {
+            WakeService.start(this)
+            prefs.edit().putBoolean("wake_on", true).apply()
+            log("MEM", "🎙️ Sesle uyandırma açık. “${nick()}” diyerek çağırabilirsin. En iyi sonuç için 🪟 Üstte göster izni ve 🔋 Pil kısıtlamasını da ayarla.")
+        } catch (e: Exception) {
+            log("Hata", e.message ?: "Servis başlatılamadı")
+        }
+    }
+
+    private fun downloadModel(done: (Boolean) -> Unit) {
+        Thread {
+            var ok = false
+            try {
+                val dir = WakeService.modelDir(this)
+                if (dir.exists()) dir.deleteRecursively()
+                val conn = URL("https://alphacephei.com/vosk/models/vosk-model-small-tr-0.3.zip").openConnection() as HttpURLConnection
+                conn.connectTimeout = 15000
+                conn.readTimeout = 30000
+                val base = filesDir.canonicalPath
+                var total = 0L
+                var lastShown = 0L
+                java.util.zip.ZipInputStream(conn.inputStream.buffered()).use { zin ->
+                    var e = zin.nextEntry
+                    while (e != null) {
+                        val out = File(filesDir, e.name)
+                        if (!out.canonicalPath.startsWith(base)) throw Exception("Geçersiz dosya yolu")
+                        if (e.isDirectory) {
+                            out.mkdirs()
+                        } else {
+                            out.parentFile?.mkdirs()
+                            out.outputStream().use { o ->
+                                val b = ByteArray(65536)
+                                while (true) {
+                                    val n = zin.read(b)
+                                    if (n <= 0) break
+                                    o.write(b, 0, n)
+                                    total += n
+                                    if (total - lastShown > 3_000_000) {
+                                        lastShown = total
+                                        setStatus("Model indiriliyor… " + (total / 1_000_000) + " MB")
+                                    }
+                                }
+                            }
+                        }
+                        e = zin.nextEntry
+                    }
+                }
+                File(dir, ".ok").writeText("ok")
+                ok = true
+            } catch (e: Exception) {
+                log("Hata", e.message ?: "indirme hatası")
+            }
+            runOnUiThread {
+                setStatus("Hazır")
+                done(ok)
+            }
+        }.start()
+    }
+
+    private fun askKey() {
+        val pad = dp(16)
+        val box = LinearLayout(this)
+        box.orientation = LinearLayout.VERTICAL
+        box.setPadding(pad, pad / 2, pad, 0)
+        fun mk(h: String, v: String): EditText {
+            val e = EditText(this)
+            e.hint = h
+            e.setText(v)
+            e.isSingleLine = true
+            box.addView(e)
+            return e
+        }
+        val url = mk("Adres", prefs.getString("url", DEF_URL) ?: DEF_URL)
+        val model = mk("Model", prefs.getString("model2", DEF_MODEL) ?: DEF_MODEL)
+        val key = mk("API anahtarı", prefs.getString("key2", "") ?: "")
+        AlertDialog.Builder(this)
+            .setTitle("Yapay zeka ayarları")
+            .setMessage("Groq için adres ve model hazır, sadece anahtarı gir (console.groq.com/keys). Grok (xAI) için adresi https://api.x.ai/v1 yap, model adını ve anahtarını xAI konsolundan al.")
+            .setView(box)
+            .setPositiveButton("Kaydet") { _, _ ->
+                prefs.edit()
+                    .putString("url", url.text.toString().trim().trimEnd('/'))
+                    .putString("model2", model.text.toString().trim())
+                    .putString("key2", key.text.toString().trim())
+                    .apply()
+                log("MEM", "Ayarlar kaydedildi.")
+            }
+            .setNegativeButton("İptal", null)
+            .show()
+    }
+
+    private fun askPerms() {
+        requestPermissions(
+            arrayOf(
+                Manifest.permission.RECORD_AUDIO,
+                Manifest.permission.READ_CONTACTS,
+                Manifest.permission.CALL_PHONE,
+                Manifest.permission.POST_NOTIFICATIONS,
+                Manifest.permission.ACCESS_COARSE_LOCATION,
+                Manifest.permission.ACCESS_FINE_LOCATION,
+                Manifest.permission.READ_CALENDAR
+            ), 1
+        )
+    }
+
+    // ------------------------------------------------------------ ses girişi / çıkışı
+
+    private fun onMic() {
+        if (listening) {
+            recognizer?.stopListening()
+            return
+        }
+        tts?.stop()
+        listen()
+    }
+
+    private fun listen() {
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            askPerms()
+            return
+        }
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+            log("Hata", "Bu telefonda ses tanıma servisi bulunamadı. Yazarak kullanabilirsin.")
+            return
+        }
+        recognizer?.destroy()
+        val r = SpeechRecognizer.createSpeechRecognizer(this)
+        recognizer = r
+        r.setRecognitionListener(object : RecognitionListener {
+            override fun onReadyForSpeech(p: Bundle?) {
+                WakeService.pauseFor(30000)
+                listening = true
+                setMicActive(true)
+                setStatus("Dinliyorum…")
+            }
+            override fun onBeginningOfSpeech() {}
+            override fun onRmsChanged(v: Float) {}
+            override fun onBufferReceived(b: ByteArray?) {}
+            override fun onEndOfSpeech() {}
+            override fun onError(e: Int) {
+                WakeService.pauseFor(1500)
+                listening = false
+                setMicActive(false)
+                setStatus("Anlayamadım, tekrar dene")
+            }
+            override fun onPartialResults(p: Bundle?) {
+                val t = p?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
+                if (!t.isNullOrEmpty()) setStatus(t)
+            }
+            override fun onResults(p: Bundle?) {
+                listening = false
+                setMicActive(false)
+                setStatus("Hazır")
+                val t = p?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
+                if (!t.isNullOrEmpty()) ask(t)
+            }
+            override fun onEvent(t: Int, p: Bundle?) {}
+        })
+        val i = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "tr-TR")
+            .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+        r.startListening(i)
+    }
+
+    private fun speak(t: String) {
+        if (ttsReady) {
+            WakeService.pauseFor(60000)
+            tts?.speak(t, TextToSpeech.QUEUE_FLUSH, null, "mem")
+        }
+    }
+
+    // ------------------------------------------------------------ yapay zeka
+
+    private fun sys(): String = """Sen MEM Personal Assistant adında, Türkçe konuşan bir telefon asistanısın. ${nickInfo()} SADECE tek bir JSON nesnesi döndür, başka hiçbir şey yazma:
+{"say":"Türkçe cevap","action":null veya {"type":"...","contact":"","number":"","email":"","text":"","schedule":false,"hour":0,"minute":0,"date":"","seconds":0,"query":"","url":"","command":"","play":false,"set":-1,"delta":0}}
+type değerleri ve kullanımı:
+- whatsapp, call, sms: contact (rehberdeki ad), text (mesaj, kullanıcının dediği gibi doğal ve düzgün). Belirli saatte gönderme için schedule true, hour, minute (24 saat), gerekirse date (YYYY-MM-DD).
+- email: email adresi, query konu, text içerik.
+- alarm: hour, minute. timer: seconds (süre, saniye cinsinden), text etiket. remind: hatırlatıcı; text, hour, minute, gerekirse date.
+- calendar_add: takvime etkinlik ekler; text başlık, hour, minute, date. calendar_read: takvimi okur; query bugün, yarın veya bu hafta.
+- navigate: yol tarifi (query hedef). maps: yakındaki yer, eczane, restoran arama (query). web: Google araması (query). site: url.
+- youtube: kullanıcı açıkça arama yap, ara veya sonuçları göster derse sadece arama sonuçlarını açar (query). video: kullanıcı bir video, şarkı veya klibi aç, oynat, izlet ya da çal derse ilk sonucu doğrudan oynatır (query); emin değilsen video seç. music: şarkı çalar; query şarkı veya sanatçı, text uygulama (spotify veya youtube music, boşsa youtube music).
+- app: query uygulama adı; açıp çalmasını da isterse play true. media: command play, pause, next, previous.
+- volume: ses seviyesi; yüzde için set (0-100), artır veya azalt için delta (örn. 15 ya da -15). brightness: parlaklık, aynı şekilde set veya delta.
+- flashlight: command on veya off. dnd: rahatsız etme modu, command on veya off.
+- settings: command wifi, bluetooth, airplane, location, battery, display, sound, nfc veya all. Telefon bunları doğrudan açıp kapatmaya izin vermez, ayar ekranını açar; say alanında bir dokunuşla açıp kapatmasını söyle.
+- camera: command photo, video veya selfie.
+- nav: command home, back, recents, notifications, quicksettings, screenshot, lock (ekranı kilitle veya kapat), powermenu (telefonu kapat veya yeniden başlat denirse güç menüsünü açar; say alanında menüden seçmesini söyle, telefon doğrudan kapatılamaz).
+- copy: text panoya kopyalanır. note: text not olarak kaydedilir (alışveriş listesi dahil). notes_clear: notları siler.
+Veri araçları (say alanına sadece kısa bir ön söz yaz, örn. Hava durumuna bakıyorum; asıl cevabı sonra gelecek [ARAÇ SONUCU] verisiyle vereceksin): weather (query şehir, söylemediyse boş), news (query konu, varsayılan teknoloji), rate (query USD/TRY biçiminde), wiki (query konu), prayer (query şehir, boşsa konum), battery, location (neredeyim sorusu), notes_read, contact (query ad; numara sorulursa).
+Veri araçlarında action alanını MUTLAKA doldur; asla sadece ön söz yazıp action alanını boş bırakma. Bir [ARAÇ SONUCU] geldiğinde action null yap, veriyi kullanarak cevapla, veride olmayan bilgiyi uydurma.
+Genel sorular, çeviri, hesaplama ve sohbet için action null olsun ve say alanında cevapla. Cevaplar konuşma diliyle, markdown olmadan; normalde 1-3 cümle, özet ve haberde en fazla 5 cümle. Ne yapabildiğin sorulursa kısaca kategorilerini say.
+Şu an: ${Date()}."""
+
+    private fun chat(): String {
+        val key = prefs.getString("key2", "") ?: ""
+        val base = prefs.getString("url", DEF_URL) ?: DEF_URL
+        val model = prefs.getString("model2", DEF_MODEL) ?: DEF_MODEL
+        val msgs = JSONArray()
+        msgs.put(JSONObject().put("role", "system").put("content", sys()))
+        for ((role, text) in history.takeLast(14)) {
+            msgs.put(JSONObject().put("role", role).put("content", text))
+        }
+        val body = JSONObject()
+            .put("model", model)
+            .put("messages", msgs)
+            .put("temperature", 0.3)
+        val conn = URL("$base/chat/completions").openConnection() as HttpURLConnection
+        conn.requestMethod = "POST"
+        conn.setRequestProperty("Content-Type", "application/json")
+        conn.setRequestProperty("Authorization", "Bearer $key")
+        conn.setRequestProperty("User-Agent", "MEMAssistant/1.0")
+        conn.connectTimeout = 15000
+        conn.readTimeout = 40000
+        conn.doOutput = true
+        conn.outputStream.use { it.write(body.toString().toByteArray()) }
+        val code = conn.responseCode
+        val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+        val txt = stream.bufferedReader().use { it.readText() }
+        if (code !in 200..299) {
+            val msg = try {
+                val e = JSONObject(txt).opt("error")
+                if (e is JSONObject) e.optString("message") else e?.toString() ?: "HTTP $code"
+            } catch (e: Exception) { "HTTP $code" }
+            throw Exception(msg)
+        }
+        return JSONObject(txt).getJSONArray("choices").getJSONObject(0)
+            .getJSONObject("message").getString("content")
+    }
+
+    private fun parse(t: String): Pair<String, JSONObject?> {
+        return try {
+            val j = JSONObject(t.substring(t.indexOf('{'), t.lastIndexOf('}') + 1))
+            Pair(j.optString("say", "Tamam."), j.optJSONObject("action"))
+        } catch (e: Exception) {
+            Pair(t, null)
+        }
+    }
+
+    private val toolTypes = listOf(
+        "weather", "news", "rate", "wiki", "prayer", "battery",
+        "location", "calendar_read", "notes_read", "contact"
+    )
+
+    private fun looksLikePreface(t: String): Boolean {
+        val x = t.trim()
+        return x.length < 80 &&
+            Regex("(bakıyorum|kontrol ediyorum|getiriyorum|öğreniyorum|araştırıyorum|hazırlıyorum|çekiyorum|alıyorum)[.!… ]*$", RegexOption.IGNORE_CASE).containsMatchIn(x)
+    }
+
+    private fun hasLocationPerm(): Boolean =
+        checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+            checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+
+    private fun quickTool(q: String, tool: String, query: String) {
+        if (busy) return
+        val need: Array<String>? = when (tool) {
+            "weather", "prayer" ->
+                if (query.isBlank() && !hasLocationPerm())
+                    arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION)
+                else null
+            "calendar_read" ->
+                if (checkSelfPermission(Manifest.permission.READ_CALENDAR) != PackageManager.PERMISSION_GRANTED)
+                    arrayOf(Manifest.permission.READ_CALENDAR)
+                else null
+            else -> null
+        }
+        if (need != null) {
+            log("MEM", "Bunun için izne ihtiyacım var. İzin verdikten sonra düğmeye tekrar dokun.")
+            requestPermissions(need, 2)
+            return
+        }
+        ask(q, JSONObject().put("type", tool).put("query", query))
+    }
+
+    private fun quickAction(q: String, reply: String, action: JSONObject) {
+        if (busy) return
+        log("Sen", q)
+        log("MEM", reply)
+        runAction(action)
+    }
+
+    private fun toggleTorch() {
+        if (busy) return
+        log("Sen", "Fener")
+        if (flashlight(!torchOn)) {
+            log("MEM", if (torchOn) "💡 Fener açıldı." else "Fener kapatıldı.")
+        }
+    }
+
+    private fun ask(q0: String, forced: JSONObject? = null) {
+        val q = if (forced == null) stripNick(q0) else q0
+        if (q.isBlank() || busy) return
+        if (prefs.getString("key2", "").isNullOrEmpty()) {
+            log("MEM", "Önce ⚙ menüsünden yapay zeka ayarlarını aç ve API anahtarını gir.")
+            return
+        }
+        busy = true
+        log("Sen", q)
+        thinking = addBubble("•••", false)
+        setStatus("Düşünüyorum…")
+        val mark = history.size
+        history.add("user" to q)
+        Thread {
+            try {
+                var say: String
+                var act: JSONObject?
+                if (forced != null) {
+                    say = "Bakıyorum."
+                    act = forced
+                } else {
+                    var first = parse(chat())
+                    if (first.second == null && looksLikePreface(first.first)) {
+                        history.add("assistant" to first.first)
+                        history.add("user" to "action alanı boş kaldı. İstediğim veri için uygun aracı action olarak doldurup tekrar yanıt ver.")
+                        first = parse(chat())
+                    }
+                    say = first.first
+                    act = first.second
+                }
+                history.add("assistant" to say)
+                val t = act?.optString("type") ?: ""
+                if (t in toolTypes) {
+                    setStatus("Veri alınıyor…")
+                    val data = fetchTool(act ?: JSONObject())
+                    history.add("user" to "[ARAÇ SONUCU] $data\n\nBu veriyi kullanarak kullanıcıya Türkçe, kısa ve net cevap ver. Veride olmayan bilgiyi uydurma. action null olsun.")
+                    say = parse(chat()).first
+                    history.add("assistant" to say)
+                    act = null
+                }
+                val finalSay = say
+                val finalAct = act
+                runOnUiThread {
+                    finishThinking(finalSay)
+                    speak(finalSay)
+                    if (!ttsReady) WakeService.pauseFor(2000)
+                    if (finalAct != null) runAction(finalAct)
+                    busy = false
+                    setStatus("Hazır")
+                }
+            } catch (e: Exception) {
+                while (history.size > mark) history.removeAt(history.size - 1)
+                runOnUiThread {
+                    finishThinking("⚠️ " + (e.message ?: "cevap alınamadı"))
+                    busy = false
+                    setStatus("Hazır")
+                }
+            }
+        }.start()
+    }
+
+    // ------------------------------------------------------------ veri araçları
+
+    private fun httpGet(u: String): String {
+        val c = URL(u).openConnection() as HttpURLConnection
+        c.setRequestProperty("User-Agent", "MEMAssistant/1.0 (Android)")
+        c.setRequestProperty("Accept-Language", "tr-TR,tr;q=0.9")
+        c.connectTimeout = 10000
+        c.readTimeout = 15000
+        val code = c.responseCode
+        if (code !in 200..299) throw Exception("HTTP $code")
+        return c.inputStream.bufferedReader().use { it.readText() }
+    }
+
+    private fun fetchTool(a: JSONObject): String {
+        val q = a.optString("query").ifEmpty { a.optString("text") }
+        return try {
+            when (a.optString("type")) {
+                "weather" -> fetchWeather(q)
+                "news" -> fetchNews(q.ifEmpty { "teknoloji" })
+                "rate" -> fetchRate(q)
+                "wiki" -> fetchWiki(q)
+                "prayer" -> fetchPrayer(q)
+                "battery" -> fetchBattery()
+                "location" -> whereAmI()
+                "calendar_read" -> readCalendar(q)
+                "notes_read" -> readNotes()
+                "contact" -> lookupContacts(q)
+                else -> "Bilinmeyen araç"
+            }
+        } catch (e: Exception) {
+            "HATA: " + (e.message ?: "veri alınamadı")
+        }
+    }
+
+    private fun lastLocation(): Location? {
+        val fine = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val coarse = checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        if (!fine && !coarse) return null
+        val lm = getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        var best: Location? = null
+        for (p in lm.getProviders(true)) {
+            val l = try { lm.getLastKnownLocation(p) } catch (e: SecurityException) { null }
+            if (l != null && (best == null || l.time > best.time)) best = l
+        }
+        return best
+    }
+
+    private fun freshLocation(): Location? {
+        if (Build.VERSION.SDK_INT < 30 || !hasLocationPerm()) return null
+        val lm = getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        for (p in lm.getProviders(true)) {
+            if (p == LocationManager.PASSIVE_PROVIDER) continue
+            val latch = CountDownLatch(1)
+            var res: Location? = null
+            try {
+                lm.getCurrentLocation(p, null, mainExecutor) { l ->
+                    res = l
+                    latch.countDown()
+                }
+            } catch (e: Exception) {
+                continue
+            }
+            latch.await(6, TimeUnit.SECONDS)
+            if (res != null) return res
+        }
+        return null
+    }
+
+    private fun anyLocation(): Location? = lastLocation() ?: freshLocation()
+
+    private fun coords(city: String): Triple<Double, Double, String>? {
+        if (city.isNotBlank()) {
+            val g = JSONObject(httpGet("https://geocoding-api.open-meteo.com/v1/search?name=" + Uri.encode(city) + "&count=1&language=tr"))
+            val r = g.optJSONArray("results") ?: return null
+            val o = r.getJSONObject(0)
+            return Triple(o.getDouble("latitude"), o.getDouble("longitude"), o.optString("name", city))
+        }
+        val loc = anyLocation() ?: return null
+        return Triple(loc.latitude, loc.longitude, "bulunduğun konum")
+    }
+
+    private fun fetchWeather(city: String): String {
+        val c = coords(city)
+            ?: return if (city.isBlank()) "KONUM_YOK: Konum alınamadı. Kullanıcıdan şehir adını iste." else "Şehir bulunamadı: $city"
+        val w = JSONObject(httpGet("https://api.open-meteo.com/v1/forecast?latitude=${c.first}&longitude=${c.second}&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=auto&forecast_days=1"))
+        val cur = w.getJSONObject("current")
+        val d = w.getJSONObject("daily")
+        return "Yer: ${c.third}. Şu an sıcaklık ${cur.getDouble("temperature_2m")} derece, hissedilen ${cur.getDouble("apparent_temperature")} derece, rüzgar ${cur.getDouble("wind_speed_10m")} km/s, WMO hava kodu ${cur.getInt("weather_code")}. Bugün en yüksek ${d.getJSONArray("temperature_2m_max").getDouble(0)}, en düşük ${d.getJSONArray("temperature_2m_min").getDouble(0)} derece, yağış ihtimali yüzde ${d.getJSONArray("precipitation_probability_max").optInt(0)}."
+    }
+
+    private fun clean(s: String): String = s.replace("<![CDATA[", "").replace("]]>", "")
+        .replace("&amp;", "&").replace("&quot;", "\"").replace("&#39;", "'")
+        .replace("&lt;", "<").replace("&gt;", ">").trim()
+
+    private fun fetchNews(topic: String): String {
+        val xml = httpGet("https://news.google.com/rss/search?q=" + Uri.encode("$topic when:2d") + "&hl=tr&gl=TR&ceid=TR:tr")
+        val items = Regex("<item>.*?<title>(.*?)</title>", RegexOption.DOT_MATCHES_ALL)
+            .findAll(xml).map { clean(it.groupValues[1]) }.take(8).toList()
+        if (items.isEmpty()) return "Haber bulunamadı."
+        return "Google Haberler başlıkları ($topic):\n" + items.joinToString("\n") { "- $it" }
+    }
+
+    private fun fetchRate(q: String): String {
+        val parts = q.uppercase(Locale.ENGLISH).replace("TL", "TRY").split("/", " ", "-").filter { it.length == 3 }
+        val from = parts.getOrNull(0) ?: "USD"
+        val to = parts.getOrNull(1) ?: "TRY"
+        try {
+            val j = JSONObject(httpGet("https://open.er-api.com/v6/latest/$from"))
+            if (j.optString("result") == "success") {
+                val r = j.getJSONObject("rates").getDouble(to)
+                return "1 $from = $r $to (kaynak: ExchangeRate-API, güncelleme: ${j.optString("time_last_update_utc")})"
+            }
+        } catch (e: Exception) {
+        }
+        val j2 = JSONObject(httpGet("https://api.frankfurter.app/latest?from=$from&to=$to"))
+        val r2 = j2.getJSONObject("rates").getDouble(to)
+        return "1 $from = $r2 $to (kaynak: Frankfurter/AMB, tarih: ${j2.optString("date")})"
+    }
+
+    private fun fetchWiki(q: String): String {
+        val j = JSONObject(httpGet("https://tr.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=" + Uri.encode(q) + "&gsrlimit=1&prop=extracts&exintro=1&explaintext=1&exchars=1500&redirects=1&format=json"))
+        val pages = j.optJSONObject("query")?.optJSONObject("pages") ?: return "Vikipedi'de sonuç bulunamadı: $q"
+        val p = pages.getJSONObject(pages.keys().next())
+        return "Vikipedi maddesi: " + p.optString("title") + "\n" + p.optString("extract")
+    }
+
+    private fun fetchPrayer(city: String): String {
+        val c = coords(city)
+            ?: return if (city.isBlank()) "KONUM_YOK: Konum alınamadı. Kullanıcıdan şehir adını iste." else "Şehir bulunamadı: $city"
+        val j = JSONObject(httpGet("https://api.aladhan.com/v1/timings?latitude=${c.first}&longitude=${c.second}&method=13"))
+        val t = j.getJSONObject("data").getJSONObject("timings")
+        return "Namaz vakitleri (${c.third}, Diyanet yöntemi): İmsak ${t.getString("Fajr")}, Güneş ${t.getString("Sunrise")}, Öğle ${t.getString("Dhuhr")}, İkindi ${t.getString("Asr")}, Akşam ${t.getString("Maghrib")}, Yatsı ${t.getString("Isha")}."
+    }
+
+    private fun fetchBattery(): String {
+        val b = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        val level = b?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+        val scale = b?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
+        val st = b?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+        val charging = st == BatteryManager.BATTERY_STATUS_CHARGING || st == BatteryManager.BATTERY_STATUS_FULL
+        if (level < 0) return "Pil bilgisi alınamadı."
+        return "Pil seviyesi yüzde ${level * 100 / scale}, " + (if (charging) "şarj oluyor." else "şarjda değil.")
+    }
+
+    private fun whereAmI(): String {
+        val loc = anyLocation() ?: return "KONUM_YOK: Konum alınamadı (konum izni veya konum servisi kapalı olabilir)."
+        val addr = try {
+            android.location.Geocoder(this, tr).getFromLocation(loc.latitude, loc.longitude, 1)?.firstOrNull()?.getAddressLine(0)
+        } catch (e: Exception) {
+            null
+        }
+        return "Konum: " + (addr ?: "adres bulunamadı") + " (enlem ${loc.latitude}, boylam ${loc.longitude})"
+    }
+
+    private fun readCalendar(q: String): String {
+        if (checkSelfPermission(Manifest.permission.READ_CALENDAR) != PackageManager.PERMISSION_GRANTED) {
+            return "Takvim izni verilmemiş. Kullanıcıya ⚙ menüsünden izinleri vermesini söyle."
+        }
+        val start = Calendar.getInstance()
+        start.set(Calendar.HOUR_OF_DAY, 0)
+        start.set(Calendar.MINUTE, 0)
+        start.set(Calendar.SECOND, 0)
+        start.set(Calendar.MILLISECOND, 0)
+        var days = 1
+        if (q.contains("yarın", true)) start.add(Calendar.DAY_OF_MONTH, 1)
+        if (q.contains("hafta", true)) days = 7
+        val end = start.clone() as Calendar
+        end.add(Calendar.DAY_OF_MONTH, days)
+        val b = CalendarContract.Instances.CONTENT_URI.buildUpon()
+        ContentUris.appendId(b, start.timeInMillis)
+        ContentUris.appendId(b, end.timeInMillis)
+        val fmt = SimpleDateFormat("d MMM HH:mm", tr)
+        val out = ArrayList<String>()
+        contentResolver.query(
+            b.build(),
+            arrayOf(CalendarContract.Instances.TITLE, CalendarContract.Instances.BEGIN),
+            null, null, CalendarContract.Instances.BEGIN + " ASC"
+        )?.use { c ->
+            while (c.moveToNext() && out.size < 15) {
+                out.add(fmt.format(Date(c.getLong(1))) + " - " + (c.getString(0) ?: "(başlıksız)"))
+            }
+        }
+        return if (out.isEmpty()) "Bu aralıkta etkinlik yok." else out.joinToString("\n")
+    }
+
+    private fun lookupContacts(q: String): String {
+        if (checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
+            return "Rehber izni verilmemiş."
+        }
+        val ql = q.lowercase(tr)
+        val out = ArrayList<String>()
+        contentResolver.query(
+            ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+            arrayOf(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME, ContactsContract.CommonDataKinds.Phone.NUMBER),
+            null, null, null
+        )?.use { c ->
+            while (c.moveToNext() && out.size < 5) {
+                val n = c.getString(0) ?: continue
+                if (n.lowercase(tr).contains(ql)) out.add(n + ": " + (c.getString(1) ?: ""))
+            }
+        }
+        return if (out.isEmpty()) "Rehberde eşleşme yok: $q" else out.joinToString("\n")
+    }
+
+    // ------------------------------------------------------------ notlar
+
+    private fun notes(): JSONArray = try {
+        JSONArray(prefs.getString("notes", "[]") ?: "[]")
+    } catch (e: Exception) {
+        JSONArray()
+    }
+
+    private fun addNote(t: String) {
+        if (t.isBlank()) return
+        val a = notes()
+        a.put(SimpleDateFormat("d MMM HH:mm", tr).format(Date()) + " — " + t)
+        prefs.edit().putString("notes", a.toString()).apply()
+        log("MEM", "📝 Not kaydedildi.")
+    }
+
+    private fun clearNotes() {
+        prefs.edit().putString("notes", "[]").apply()
+        log("MEM", "Notlar silindi.")
+    }
+
+    private fun readNotes(): String {
+        val a = notes()
+        if (a.length() == 0) return "Kayıtlı not yok."
+        val sb = StringBuilder()
+        for (i in 0 until a.length()) sb.append("- ").append(a.getString(i)).append("\n")
+        return sb.toString()
+    }
+
+    // ------------------------------------------------------------ eylemler
+
+    private fun num(s: String): String {
+        var n = s.filter { it.isDigit() }
+        n = when {
+            n.startsWith("00") -> n.substring(2)
+            n.startsWith("0") -> "90" + n.substring(1)
+            n.length == 10 && n.startsWith("5") -> "90$n"
+            else -> n
+        }
+        return n
+    }
+
+    private fun findNumber(name: String): String? {
+        if (name.isBlank()) return null
+        if (checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) return null
+        val q = name.lowercase(tr)
+        var best: String? = null
+        val c = contentResolver.query(
+            ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+            arrayOf(
+                ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                ContactsContract.CommonDataKinds.Phone.NUMBER
+            ), null, null, null
+        ) ?: return null
+        c.use {
+            while (it.moveToNext()) {
+                val n = it.getString(0)?.lowercase(tr) ?: continue
+                val p = it.getString(1) ?: continue
+                if (n == q) return num(p)
+                if (best == null && (n.contains(q) || q.contains(n))) best = num(p)
+            }
+        }
+        return best
+    }
+
+    private fun waPkg(): String? {
+        for (p in listOf("com.whatsapp", "com.whatsapp.w4b")) {
+            try { packageManager.getPackageInfo(p, 0); return p } catch (e: Exception) {}
+        }
+        return null
+    }
+
+    private fun view(u: String) = startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(u)))
+
+    private fun openApp(name: String) {
+        val q = name.lowercase(tr)
+        val i = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val m = packageManager.queryIntentActivities(i, 0).firstOrNull {
+            val l = it.loadLabel(packageManager).toString().lowercase(tr)
+            l == q || l.contains(q) || q.contains(l)
+        }
+        if (m == null) {
+            log("MEM", "“$name” uygulamasını bulamadım.")
+            return
+        }
+        packageManager.getLaunchIntentForPackage(m.activityInfo.packageName)?.let { startActivity(it) }
+    }
+
+    private fun calFor(date: String, hour: Int, minute: Int): Calendar {
+        val cal = Calendar.getInstance()
+        val p = date.split("-")
+        if (p.size == 3) {
+            val y = p[0].toIntOrNull()
+            val m = p[1].toIntOrNull()
+            val d = p[2].toIntOrNull()
+            if (y != null && m != null && d != null) cal.set(y, m - 1, d)
+        }
+        cal.set(Calendar.HOUR_OF_DAY, hour)
+        cal.set(Calendar.MINUTE, minute)
+        cal.set(Calendar.SECOND, 0)
+        cal.set(Calendar.MILLISECOND, 0)
+        return cal
+    }
+
+    private fun scheduleAlarm(kind: String, n: String, text: String, hour: Int, minute: Int, date: String) {
+        val cal = calFor(date, hour, minute)
+        var tomorrow = false
+        if (date.isBlank() && cal.timeInMillis <= System.currentTimeMillis()) {
+            cal.add(Calendar.DAY_OF_MONTH, 1)
+            tomorrow = true
+        }
+        val id = (cal.timeInMillis / 60000).toInt() xor (n + text).hashCode()
+        val i = Intent(this, AlarmReceiver::class.java)
+            .putExtra("k", kind).putExtra("n", n).putExtra("t", text).putExtra("id", id)
+        val pi = PendingIntent.getBroadcast(this, id, i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val show = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+        val am = getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        var exact = true
+        try {
+            am.setAlarmClock(AlarmManager.AlarmClockInfo(cal.timeInMillis, show), pi)
+        } catch (e: SecurityException) {
+            exact = false
+            try {
+                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, cal.timeInMillis, pi)
+            } catch (e2: Exception) {
+                log("Hata", e2.message ?: "alarm kurulamadı")
+                return
+            }
+        }
+        val whenText = SimpleDateFormat(if (date.isBlank() && !tomorrow) "HH:mm" else "d MMM HH:mm", tr).format(cal.time)
+        val what = if (kind == "remind") "Hatırlatıcı" else "Mesaj"
+        log("MEM", "⏰ $what $whenText için planlandı." + (if (exact) "" else " (Tam saat izni yok, birkaç dakika sapabilir.)") +
+            (if (kind == "wa") " O saatte telefonun kilidi açık olmalı." else ""))
+    }
+
+    private fun contactAction(type: String, a: JSONObject, text: String) {
+        var n = a.optString("number").let { if (it.isBlank()) "" else num(it) }
+        if (n.isEmpty()) n = findNumber(a.optString("contact")) ?: ""
+        if (n.isEmpty()) {
+            log("MEM", "“${a.optString("contact")}” rehberde bulunamadı. Rehber iznini verdin mi?")
+            return
+        }
+        when (type) {
+            "whatsapp" -> if (a.optBoolean("schedule")) {
+                scheduleAlarm("wa", n, text, a.optInt("hour"), a.optInt("minute"), a.optString("date"))
+            } else {
+                JarvisService.arm()
+                val i = Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/$n?text=${Uri.encode(text)}"))
+                waPkg()?.let { i.setPackage(it) }
+                startActivity(i)
+            }
+            "call" -> {
+                val granted = checkSelfPermission(Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED
+                val i = Intent(if (granted) Intent.ACTION_CALL else Intent.ACTION_DIAL)
+                i.data = Uri.parse("tel:+$n")
+                startActivity(i)
+            }
+            else -> startActivity(
+                Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:+$n")).putExtra("sms_body", text)
+            )
+        }
+    }
+
+    private fun email(a: JSONObject, text: String) {
+        val to = a.optString("email")
+        val i = Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:$to"))
+            .putExtra(Intent.EXTRA_SUBJECT, a.optString("query"))
+            .putExtra(Intent.EXTRA_TEXT, text)
+        startActivity(i)
+    }
+
+    private fun addCalendar(a: JSONObject) {
+        val title = a.optString("text").ifEmpty { a.optString("query") }
+        val date = a.optString("date")
+        val cal = calFor(date, a.optInt("hour"), a.optInt("minute"))
+        if (date.isBlank() && cal.timeInMillis <= System.currentTimeMillis()) cal.add(Calendar.DAY_OF_MONTH, 1)
+        val i = Intent(Intent.ACTION_INSERT)
+            .setData(CalendarContract.Events.CONTENT_URI)
+            .putExtra(CalendarContract.Events.TITLE, title)
+            .putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, cal.timeInMillis)
+            .putExtra(CalendarContract.EXTRA_EVENT_END_TIME, cal.timeInMillis + 3600000L)
+        startActivity(i)
+    }
+
+    private fun navigate(q: String) {
+        try {
+            view("google.navigation:q=" + Uri.encode(q))
+        } catch (e: Exception) {
+            view("geo:0,0?q=" + Uri.encode(q))
+        }
+    }
+
+    private fun siteUrl(s: String): String {
+        val t = s.trim().replace(" ", "")
+        if (t.startsWith("http://") || t.startsWith("https://")) return t
+        return if (t.contains('.')) "https://$t" else "https://www.google.com/search?q=" + Uri.encode(s)
+    }
+
+    private var videoDebug = ""
+
+    private fun firstVideoId(q: String): String? {
+        val urls = listOf(
+            "https://www.youtube.com/results?search_query=" + Uri.encode(q) + "&sp=EgIQAQ%253D%253D&hl=tr",
+            "https://www.youtube.com/results?search_query=" + Uri.encode(q) + "&hl=tr"
+        )
+        val notes = StringBuilder()
+        for (u in urls) {
+            try {
+                val conn = URL(u).openConnection() as HttpURLConnection
+                conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36")
+                conn.setRequestProperty("Accept-Language", "tr-TR,tr;q=0.9,en;q=0.8")
+                conn.setRequestProperty("Cookie", "CONSENT=YES+cb; SOCS=CAI")
+                conn.connectTimeout = 10000
+                conn.readTimeout = 15000
+                val code = conn.responseCode
+                val st = if (code in 200..299) conn.inputStream else conn.errorStream
+                val html = st?.bufferedReader()?.use { it.readText() } ?: ""
+                notes.append("HTTP $code, ${html.length} bayt; ")
+                val m = Regex("\"videoRenderer\":\\{\"videoId\":\"([A-Za-z0-9_-]{11})\"").find(html)
+                    ?: Regex("/watch\\?v=([A-Za-z0-9_-]{11})").find(html)
+                    ?: Regex("\"videoId\":\"([A-Za-z0-9_-]{11})\"").find(html)
+                if (m != null) return m.groupValues[1]
+            } catch (e: Exception) {
+                notes.append((e.message ?: "hata") + "; ")
+            }
+        }
+        videoDebug = notes.toString()
+        return null
+    }
+
+    private fun playVideo(q: String) {
+        Thread {
+            val id = firstVideoId(q)
+            runOnUiThread {
+                try {
+                    if (id != null) {
+                        view("https://www.youtube.com/watch?v=$id")
+                        playKeys()
+                    } else {
+                        log("MEM", "İlk videoyu bulamadım ($videoDebug). Arama sonuçlarını açıyorum.")
+                        view("https://www.youtube.com/results?search_query=" + Uri.encode(q))
+                    }
+                } catch (e: Exception) {
+                    log("Hata", e.message ?: "video açılamadı")
+                }
+            }
+        }.start()
+    }
+
+    private fun playMusic(q: String, app: String) {
+        if (app.lowercase(tr).contains("spotify")) {
+            try {
+                val i = Intent("android.media.action.MEDIA_PLAY_FROM_SEARCH")
+                i.setPackage("com.spotify.music")
+                i.putExtra(android.app.SearchManager.QUERY, q)
+                i.putExtra(MediaStore.EXTRA_MEDIA_FOCUS, "vnd.android.cursor.item/*")
+                startActivity(i)
+            } catch (e: Exception) {
+                view("spotify:search:" + Uri.encode(q))
+            }
+            playKeys()
+            return
+        }
+        Thread {
+            val id = firstVideoId(q)
+            runOnUiThread {
+                try {
+                    if (id != null) {
+                        view("https://music.youtube.com/watch?v=$id")
+                        playKeys()
+                    } else {
+                        log("MEM", "İlk sonucu bulamadım ($videoDebug). Arama sonuçlarını açıyorum.")
+                        view("https://music.youtube.com/search?q=" + Uri.encode(q))
+                    }
+                } catch (e: Exception) {
+                    log("Hata", e.message ?: "müzik açılamadı")
+                }
+            }
+        }.start()
+    }
+
+    private fun mediaKey(code: Int) {
+        val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code))
+        am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, code))
+    }
+
+    private fun playKeys() {
+        val h = android.os.Handler(android.os.Looper.getMainLooper())
+        h.postDelayed({ mediaKey(KeyEvent.KEYCODE_MEDIA_PLAY) }, 3500)
+        h.postDelayed({ mediaKey(KeyEvent.KEYCODE_MEDIA_PLAY) }, 7000)
+    }
+
+    private fun mediaCommand(c: String) {
+        when (c) {
+            "play" -> mediaKey(KeyEvent.KEYCODE_MEDIA_PLAY)
+            "pause" -> mediaKey(KeyEvent.KEYCODE_MEDIA_PAUSE)
+            "next" -> mediaKey(KeyEvent.KEYCODE_MEDIA_NEXT)
+            "previous" -> mediaKey(KeyEvent.KEYCODE_MEDIA_PREVIOUS)
+            "volup" -> setVolume(-1, 10)
+            "voldown" -> setVolume(-1, -10)
+        }
+    }
+
+    private fun setVolume(set: Int, delta: Int) {
+        val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+        val cur = am.getStreamVolume(AudioManager.STREAM_MUSIC)
+        val target = if (set >= 0) Math.round(max * set / 100f) else cur + Math.round(max * delta / 100f)
+        am.setStreamVolume(AudioManager.STREAM_MUSIC, target.coerceIn(0, max), AudioManager.FLAG_SHOW_UI)
+    }
+
+    private fun setBrightness(set: Int, delta: Int) {
+        if (!Settings.System.canWrite(this)) {
+            startActivity(Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:$packageName")))
+            log("MEM", "Parlaklığı değiştirebilmem için açılan ekranda MEM’e izin ver, sonra komutu tekrar söyle.")
+            return
+        }
+        val cr = contentResolver
+        val cur = Settings.System.getInt(cr, Settings.System.SCREEN_BRIGHTNESS, 128)
+        val target = if (set >= 0) set * 255 / 100 else cur + delta * 255 / 100
+        Settings.System.putInt(cr, Settings.System.SCREEN_BRIGHTNESS_MODE, Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL)
+        Settings.System.putInt(cr, Settings.System.SCREEN_BRIGHTNESS, target.coerceIn(10, 255))
+    }
+
+    private fun flashlight(on: Boolean): Boolean {
+        val cm = getSystemService(Context.CAMERA_SERVICE) as CameraManager
+        val id = cm.cameraIdList.firstOrNull {
+            cm.getCameraCharacteristics(it).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+        }
+        if (id == null) {
+            log("MEM", "Bu telefonda fener bulunamadı.")
+            return false
+        }
+        cm.setTorchMode(id, on)
+        torchOn = on
+        return true
+    }
+
+    private fun dnd(on: Boolean) {
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (!nm.isNotificationPolicyAccessGranted) {
+            startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
+            log("MEM", "Rahatsız etme modunu yönetebilmem için açılan ekranda MEM’e izin ver, sonra komutu tekrar söyle.")
+            return
+        }
+        nm.setInterruptionFilter(
+            if (on) NotificationManager.INTERRUPTION_FILTER_PRIORITY else NotificationManager.INTERRUPTION_FILTER_ALL
+        )
+    }
+
+    private fun openSettings(cmd: String) {
+        val i = when (cmd) {
+            "wifi" -> if (Build.VERSION.SDK_INT >= 29) Intent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY) else Intent(Settings.ACTION_WIFI_SETTINGS)
+            "bluetooth" -> Intent(Settings.ACTION_BLUETOOTH_SETTINGS)
+            "airplane" -> Intent(Settings.ACTION_AIRPLANE_MODE_SETTINGS)
+            "location" -> Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)
+            "battery" -> Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS)
+            "display" -> Intent(Settings.ACTION_DISPLAY_SETTINGS)
+            "sound" -> Intent(Settings.ACTION_SOUND_SETTINGS)
+            "nfc" -> Intent(Settings.ACTION_NFC_SETTINGS)
+            else -> Intent(Settings.ACTION_SETTINGS)
+        }
+        startActivity(i)
+    }
+
+    private fun camera(cmd: String) {
+        val i = when (cmd) {
+            "video" -> Intent(MediaStore.ACTION_VIDEO_CAPTURE)
+            "selfie" -> Intent(MediaStore.ACTION_IMAGE_CAPTURE).putExtra("android.intent.extras.CAMERA_FACING", 1)
+            else -> Intent(MediaStore.ACTION_IMAGE_CAPTURE)
+        }
+        startActivity(i)
+    }
+
+    private fun copy(text: String) {
+        val cb = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        cb.setPrimaryClip(ClipData.newPlainText("MEM", text))
+        log("MEM", "📋 Panoya kopyalandı.")
+    }
+
+    private fun runAction(a: JSONObject) {
+        val type = a.optString("type")
+        val text = a.optString("text")
+        val query = a.optString("query").ifEmpty { text }
+        try {
+            when (type) {
+                "whatsapp", "call", "sms" -> contactAction(type, a, text)
+                "email" -> email(a, text)
+                "alarm" -> startActivity(
+                    Intent(AlarmClock.ACTION_SET_ALARM)
+                        .putExtra(AlarmClock.EXTRA_HOUR, a.optInt("hour"))
+                        .putExtra(AlarmClock.EXTRA_MINUTES, a.optInt("minute"))
+                        .putExtra(AlarmClock.EXTRA_MESSAGE, "MEM")
+                        .putExtra(AlarmClock.EXTRA_SKIP_UI, true)
+                )
+                "timer" -> startActivity(
+                    Intent(AlarmClock.ACTION_SET_TIMER)
+                        .putExtra(AlarmClock.EXTRA_LENGTH, a.optInt("seconds"))
+                        .putExtra(AlarmClock.EXTRA_MESSAGE, text)
+                        .putExtra(AlarmClock.EXTRA_SKIP_UI, true)
+                )
+                "remind" -> scheduleAlarm("remind", "", text, a.optInt("hour"), a.optInt("minute"), a.optString("date"))
+                "calendar_add" -> addCalendar(a)
+                "navigate" -> navigate(query)
+                "maps" -> view("geo:0,0?q=" + Uri.encode(query))
+                "web" -> view("https://www.google.com/search?q=" + Uri.encode(query))
+                "site" -> view(siteUrl(a.optString("url").ifEmpty { query }))
+                "youtube" -> view("https://www.youtube.com/results?search_query=" + Uri.encode(query))
+                "video" -> playVideo(query)
+                "music" -> playMusic(query, text)
+                "app" -> {
+                    openApp(query)
+                    if (a.optBoolean("play")) playKeys()
+                }
+                "media" -> mediaCommand(a.optString("command"))
+                "volume" -> setVolume(a.optInt("set", -1), a.optInt("delta", 0))
+                "brightness" -> setBrightness(a.optInt("set", -1), a.optInt("delta", 0))
+                "flashlight" -> flashlight(a.optString("command") != "off")
+                "dnd" -> dnd(a.optString("command") != "off")
+                "settings" -> openSettings(a.optString("command"))
+                "camera" -> camera(a.optString("command"))
+                "nav" -> if (!JarvisService.nav(a.optString("command"))) {
+                    log("MEM", "Bu komut için ⚙ menüsünden ♿ erişilebilirlik hizmetini (MEM) açman gerekiyor.")
+                }
+                "copy" -> copy(text)
+                "note" -> addNote(text)
+                "notes_clear" -> clearNotes()
+            }
+        } catch (e: Exception) {
+            log("Hata", e.message ?: "işlem başlatılamadı")
+        }
+    }
+}
