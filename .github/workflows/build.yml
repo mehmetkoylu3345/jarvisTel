@@ -2,6 +2,8 @@ name: Build APK
 on:
   push:
   workflow_dispatch:
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -21,10 +23,27 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: 8.9
+      - name: İmza anahtarını hazırla
+        env:
+          KS_B64: ${{ secrets.MEM_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KS_B64" ]; then
+            echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/mem.p12"
+            echo "MEM_KEYSTORE_FILE=$RUNNER_TEMP/mem.p12" >> "$GITHUB_ENV"
+          else
+            echo "::warning::MEM_KEYSTORE_B64 gizli değeri yok; geçici imza kullanılacak (güncelleme için eski uygulamayı silmen gerekir)."
+          fi
       - run: gradle assembleDebug --no-daemon
+        env:
+          MEM_KS_PASS: ${{ secrets.MEM_KS_PASS }}
       - name: APK adını MEM yap
         run: cp app/build/outputs/apk/debug/app-debug.apk MEM.apk
       - uses: actions/upload-artifact@v4
         with:
           name: MEM-APK
           path: MEM.apk
+      - name: Sürümü yayınla (Releases)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "build-${{ github.run_number }}" MEM.apk --target "$GITHUB_SHA" --title "MEM build ${{ github.run_number }}" --notes "Otomatik derleme" --latest
