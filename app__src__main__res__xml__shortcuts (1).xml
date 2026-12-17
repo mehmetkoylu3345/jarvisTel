@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="mem_listen"
+        android:enabled="true"
+        android:icon="@drawable/ic_launcher"
+        android:shortcutShortLabel="@string/sc_listen"
+        android:shortcutLongLabel="@string/sc_listen_long">
+        <intent
+            android:action="com.jarvis.app.LISTEN"
+            android:targetPackage="com.jarvis.app"
+            android:targetClass="com.jarvis.app.MainActivity"/>
+    </shortcut>
+    <shortcut
+        android:shortcutId="mem_morning"
+        android:enabled="true"
+        android:icon="@drawable/ic_launcher"
+        android:shortcutShortLabel="@string/sc_morning"
+        android:shortcutLongLabel="@string/sc_morning_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.jarvis.app"
+            android:targetClass="com.jarvis.app.MainActivity">
+            <extra android:name="cmd" android:value="Sabah özetimi ver"/>
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="mem_torch"
+        android:enabled="true"
+        android:icon="@drawable/ic_launcher"
+        android:shortcutShortLabel="@string/sc_torch"
+        android:shortcutLongLabel="@string/sc_torch_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.jarvis.app"
+            android:targetClass="com.jarvis.app.MainActivity">
+            <extra android:name="cmd" android:value="Feneri aç"/>
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="mem_settings"
+        android:enabled="true"
+        android:icon="@drawable/ic_launcher"
+        android:shortcutShortLabel="@string/sc_settings"
+        android:shortcutLongLabel="@string/sc_settings_long">
+        <intent
+            android:action="com.jarvis.app.SETTINGS"
+            android:targetPackage="com.jarvis.app"
+            android:targetClass="com.jarvis.app.MainActivity"/>
+    </shortcut>
+</shortcuts>
