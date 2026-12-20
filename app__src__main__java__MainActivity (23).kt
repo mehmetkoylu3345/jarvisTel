@@ -676,6 +676,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 mi("💾  Sohbet geçmişi (aç/kapat)") { showChatKeepDialog() },
                 mi("🎨  Tema, yazı tipi ve renkler") { showThemeDialog() }
             ),
+            "💻  Bilgisayar" to listOf(
+                mi("💻  Bilgisayarım (telefondan yönet)") { PcRemote.showDialog(this) { who, t -> log(who, t) } }
+            ),
             "🔐  Güvenlik" to listOf(
                 mi("🔒  Uygulama kilidi (parmak izi)") { showLockDialog() },
                 mi("🔐  Telefon kilidi ile açma (deneysel)") { showPinDialog() },
@@ -732,6 +735,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         if (opt("opt_expense")) sb.append("- expense_add: harcama kaydeder; amount tutar (TL cinsinden sayı), query kategori (market, ulaşım, yemek, fatura, eğlence, giyim, sağlık, diğer gibi), text kısa not. expense_undo: son harcama kaydını siler.\n")
         if (opt("opt_diary")) sb.append("- diary_add: günlüğe ya da sesli nota yazar; text kullanıcının söylediği metin (özetleme, olduğu gibi yaz).\n")
         if (opt("opt_ha")) sb.append("- ha_call: akıllı ev cihazını (Home Assistant) kontrol eder; query cihaz adı (örn. salon ışığı), command on, off, toggle, open veya close.\n")
+        if (PcRemote.configured(this)) sb.append("- pc: kullanıcının bilgisayarını (PC, laptop) telefondan yönetir; command şunlardan biri: lock (kilitle), sleep (uyut), shutdown (kapat), restart (yeniden başlat), cancel_shutdown (kapatmayı iptal et), volume_up, volume_down, mute, play_pause (müziği oynat veya duraklat), next, prev, status (pil ve RAM durumu), ping (bağlı mı), open_app (query program adı, örn. chrome), close_app (query program adı), open_url (query web adresi), say (text bilgisayarda gösterilip okunacak mesaj), clip (text bilgisayar panosuna kopyalanacak metin), find_file (query dosya adı). Kullanıcı bilgisayar, pc ya da laptop derse bu türü kullan.\n")
         if (opt("opt_prayer")) sb.append("- prayer_alerts: namaz vakti bildirimlerini açar veya kapatır; command on veya off.\n")
         val tools = ArrayList<String>()
         if (opt("opt_notif")) tools.add("notif_summary (tüm uygulama bildirimlerini özetle; bugün neler kaçırdım, e-posta ve uygulama bildirimleri)")
@@ -5892,6 +5896,7 @@ Genel sorular, çeviri, hesaplama ve sohbet için action null olsun ve say alan�
                 "expense_undo" -> expenseUndo()
                 "diary_add" -> diaryAdd(text)
                 "ha_call" -> haCall(a)
+                "pc" -> PcRemote.action(this, a) { who, t -> log(who, t) }
                 "prayer_alerts" -> setPrayerOn(a.optString("command") != "off")
                 "remember" -> remember(text)
                 "forget" -> forget(text)
