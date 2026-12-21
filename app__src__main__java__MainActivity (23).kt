@@ -676,9 +676,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 mi("💾  Sohbet geçmişi (aç/kapat)") { showChatKeepDialog() },
                 mi("🎨  Tema, yazı tipi ve renkler") { showThemeDialog() }
             ),
-            "💻  Bilgisayar" to listOf(
-                mi("💻  Bilgisayarım (telefondan yönet)") { PcRemote.showDialog(this) { who, t -> log(who, t) } }
-            ),
             "🔐  Güvenlik" to listOf(
                 mi("🔒  Uygulama kilidi (parmak izi)") { showLockDialog() },
                 mi("🔐  Telefon kilidi ile açma (deneysel)") { showPinDialog() },
@@ -2785,6 +2782,12 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             }) { showThemeDialog() }
 
         // ---- güvenlik
+        val sPc = section("💻  BİLGİSAYAR (telefondan yönet)")
+        navRow(sPc, "💻", "Bilgisayarım", "bilgisayar pc laptop uzaktan yönet kilitle kapat ses müzik ajan görev eşleştir kod",
+            { if (PcRemote.configured(this)) "Bağlı · komut gönder, görev yaptır" else "Henüz bağlı değil · PC’deki kodu girerek eşleştir" }) {
+            PcRemote.showDialog(this) { who, t -> log(who, t) }
+        }
+
         val s6 = section("🔐  GÜVENLİK")
         navRow(s6, "🔒", "Uygulama kilidi (parmak izi)", "kilit parmak izi güvenlik gizlilik",
             { onOff(prefs.getBoolean("app_lock", false)) }) { showLockDialog() }

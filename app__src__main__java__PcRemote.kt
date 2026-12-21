@@ -354,7 +354,7 @@ object PcRemote {
 
     fun action(act: Activity, a: JSONObject, log: (String, String) -> Unit) {
         if (!configured(act)) {
-            log("MEM", "💻 Önce menüden “Bilgisayarım” bölümüne girip bilgisayarı eşleştir.")
+            log("MEM", "💻 Önce ⚙ Ayarlar → BİLGİSAYAR → Bilgisayarım bölümünden bilgisayarı eşleştir.")
             return
         }
         val cmd = a.optString("command").trim().lowercase()
