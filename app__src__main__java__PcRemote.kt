@@ -112,10 +112,10 @@ object PcRemote {
         }
     }
 
-    private fun waitReply(base: String, k: Keys, id: String, timeoutSec: Int): Reply? {
+    private fun waitReply(base: String, k: Keys, id: String, timeoutSec: Int, onProgress: ((String) -> Unit)? = null): Reply? {
         val c = URL("$base/${k.topicR}/json?since=30s").openConnection() as HttpURLConnection
         c.connectTimeout = 8000
-        c.readTimeout = timeoutSec * 1000
+        c.readTimeout = if (onProgress != null) 70000 else timeoutSec * 1000
         try {
             if (c.responseCode != 200) throw Exception("Aktarım sunucusu HTTP ${c.responseCode} döndürdü")
             val end = System.currentTimeMillis() + timeoutSec * 1000L
@@ -127,7 +127,10 @@ object PcRemote {
                     if (ev.optString("event") != "message") continue
                     try {
                         val d = JSONObject(unseal(k.key, ev.optString("message"), AAD_RES))
-                        if (d.optString("id") == id) return Reply(d.optBoolean("ok"), d.optString("text"))
+                        if (d.optString("id") == id) {
+                            if (d.optBoolean("final", true)) return Reply(d.optBoolean("ok"), d.optString("text"))
+                            onProgress?.invoke(d.optString("text"))
+                        }
                     } catch (e: Exception) {
                         // başka mesaj ya da çözülemeyen: atla
                     }
@@ -142,7 +145,7 @@ object PcRemote {
     }
 
     /** Bloklar: ana iş parçacığında çağırma. */
-    fun send(ctx: Context, cmd: String, args: JSONObject = JSONObject(), timeoutSec: Int = 20): Reply {
+    fun send(ctx: Context, cmd: String, args: JSONObject = JSONObject(), timeoutSec: Int = 20, onProgress: ((String) -> Unit)? = null): Reply {
         val code = PinVault.loadText(ctx, "pc_code") ?: return Reply(false, "Önce bilgisayarı eşleştir.")
         val k = deriveKeys(code)
         val base = relay(ctx)
@@ -152,7 +155,7 @@ object PcRemote {
         val msg = JSONObject().put("id", id).put("ts", System.currentTimeMillis() / 1000).put("cmd", cmd).put("args", args)
         return try {
             post("$base/${k.topicC}", seal(k.key, msg.toString(), AAD_CMD))
-            waitReply(base, k, id, timeoutSec)
+            waitReply(base, k, id, timeoutSec, onProgress)
                 ?: Reply(false, "Bilgisayar yanıt vermedi. MEM-PC açık mı, internete bağlı mı ve Ayarlar’da telefon bağlantısı açık mı?")
         } catch (e: Exception) {
             Reply(false, "Bağlantı hatası: " + (e.message ?: e.javaClass.simpleName))
@@ -165,6 +168,22 @@ object PcRemote {
         Thread {
             val r = send(act, cmd, args)
             act.runOnUiThread { log(if (r.ok) "MEM" else "Hata", (if (r.ok) "💻 " else "⚠️ ") + r.text) }
+        }.start()
+    }
+
+    /** Ekran ajanı görevi: önce bilgisayarın açık olduğunu dener, sonra ilerlemeyi canlı gösterir. */
+    private fun execAgent(act: Activity, log: (String, String) -> Unit, task: String) {
+        log("MEM", "🤖 Görev bilgisayara gönderiliyor…")
+        Thread {
+            val p = send(act, "ping", JSONObject(), 15)
+            if (!p.ok) {
+                act.runOnUiThread { log("Hata", "⚠️ " + p.text) }
+                return@Thread
+            }
+            val r = send(act, "agent", JSONObject().put("task", task), 300) { prog ->
+                act.runOnUiThread { log("MEM", "🤖 $prog") }
+            }
+            act.runOnUiThread { log(if (r.ok) "MEM" else "Hata", (if (r.ok) "🤖 ✅ " else "🤖 ⚠️ ") + r.text) }
         }.start()
     }
 
@@ -236,6 +255,10 @@ object PcRemote {
         add("🔎  Bilgisayarda dosya ara…") {
             prompt(act, "Dosya ara", "ör. fatura") { exec(act, log, "find_file", JSONObject().put("text", it)) }
         }
+        add("🤖  Bilgisayarda görev yaptır…") {
+            prompt(act, "Ne yapayım?", "ör. Chrome’da yarınki hava durumuna bak") { execAgent(act, log, it) }
+        }
+        add("⏹  Ajanı durdur") { exec(act, log, "agent_stop") }
         add("😴  Uyut") { confirmExec(act, log, "Bilgisayar uyku moduna alınsın mı?", "sleep") }
         add("🔄  Yeniden başlat") { confirmExec(act, log, "Bilgisayar yeniden başlatılsın mı?", "restart", JSONObject().put("delay", 30)) }
         add("⏻  Kapat") { confirmExec(act, log, "Bilgisayar kapatılsın mı?", "shutdown", JSONObject().put("delay", 30)) }
@@ -325,7 +348,8 @@ object PcRemote {
     // ---------------------------------------------------------------- sesli komut (yapay zekâ eylemi)
     private val llmCmds = setOf(
         "lock", "sleep", "shutdown", "restart", "cancel_shutdown", "volume_up", "volume_down", "mute",
-        "play_pause", "next", "prev", "status", "ping", "open_app", "close_app", "open_url", "say", "clip", "find_file"
+        "play_pause", "next", "prev", "status", "ping", "open_app", "close_app", "open_url", "say", "clip", "find_file",
+        "agent", "agent_stop"
     )
 
     fun action(act: Activity, a: JSONObject, log: (String, String) -> Unit) {
@@ -346,6 +370,7 @@ object PcRemote {
             "open_url" -> args.put("url", fixUrl(q.ifEmpty { a.optString("url").ifEmpty { text } }))
             "say", "clip" -> args.put("text", text)
             "find_file" -> args.put("text", q.ifEmpty { text })
+            "agent" -> args.put("task", text)
             "shutdown", "restart" -> args.put("delay", 30)
         }
         act.runOnUiThread {
@@ -353,6 +378,7 @@ object PcRemote {
                 "shutdown" -> confirmExec(act, log, "Bilgisayar kapatılsın mı?", cmd, args)
                 "restart" -> confirmExec(act, log, "Bilgisayar yeniden başlatılsın mı?", cmd, args)
                 "sleep" -> confirmExec(act, log, "Bilgisayar uyku moduna alınsın mı?", cmd, args)
+                "agent" -> if (text.isBlank()) log("MEM", "🤖 Bilgisayarda ne yapmamı istiyorsun?") else execAgent(act, log, text)
                 else -> exec(act, log, cmd, args)
             }
         }
