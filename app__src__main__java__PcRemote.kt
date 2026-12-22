@@ -171,9 +171,9 @@ object PcRemote {
         }.start()
     }
 
-    /** Ekran ajanı görevi: önce bilgisayarın açık olduğunu dener, sonra ilerlemeyi canlı gösterir. */
+    /** Offhand (ekran ajanı) görevi: önce bilgisayarın açık olduğunu dener, sonra ilerlemeyi canlı gösterir. */
     private fun execAgent(act: Activity, log: (String, String) -> Unit, task: String) {
-        log("MEM", "🤖 Görev bilgisayara gönderiliyor…")
+        log("MEM", "🤖 Offhand: görev bilgisayara gönderiliyor…")
         Thread {
             val p = send(act, "ping", JSONObject(), 15)
             if (!p.ok) {
@@ -255,10 +255,10 @@ object PcRemote {
         add("🔎  Bilgisayarda dosya ara…") {
             prompt(act, "Dosya ara", "ör. fatura") { exec(act, log, "find_file", JSONObject().put("text", it)) }
         }
-        add("🤖  Bilgisayarda görev yaptır…") {
+        add("🤖  Offhand: bilgisayarda görev yaptır…") {
             prompt(act, "Ne yapayım?", "ör. Chrome’da yarınki hava durumuna bak") { execAgent(act, log, it) }
         }
-        add("⏹  Ajanı durdur") { exec(act, log, "agent_stop") }
+        add("⏹  Offhand’u durdur") { exec(act, log, "agent_stop") }
         add("😴  Uyut") { confirmExec(act, log, "Bilgisayar uyku moduna alınsın mı?", "sleep") }
         add("🔄  Yeniden başlat") { confirmExec(act, log, "Bilgisayar yeniden başlatılsın mı?", "restart", JSONObject().put("delay", 30)) }
         add("⏻  Kapat") { confirmExec(act, log, "Bilgisayar kapatılsın mı?", "shutdown", JSONObject().put("delay", 30)) }
