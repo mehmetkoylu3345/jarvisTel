@@ -67,6 +67,8 @@ object PrayerAlerts {
         val lat = p.getString("pray_lat", "") ?: ""
         val lon = p.getString("pray_lon", "") ?: ""
         if (lat.isEmpty() || lon.isEmpty()) return "Konum kayıtlı değil"
+        // internet yoksa zincir kopmasın: 1 saat sonra tekrar dene (başarılı olursa üzerine yazılır)
+        setAt(ctx, System.currentTimeMillis() + 3600000L, pi(ctx, 7100, "pray_refresh", "", ""))
         val conn = URL("https://api.aladhan.com/v1/timings?latitude=$lat&longitude=$lon&method=13").openConnection() as HttpURLConnection
         conn.setRequestProperty("User-Agent", "MEMAssistant/1.0")
         conn.connectTimeout = 10000
@@ -148,7 +150,7 @@ object PrayerAlerts {
     fun notify(ctx: Context, title: String, time: String) {
         try {
             val nm = ctx.getSystemService(NotificationManager::class.java)
-            nm.createNotificationChannel(NotificationChannel("mem_prayer", "MEM namaz vakti", NotificationManager.IMPORTANCE_HIGH))
+            nm.createNotificationChannel(NotificationChannel("mem_prayer", "Karrivan namaz vakti", NotificationManager.IMPORTANCE_HIGH))
             val open = PendingIntent.getActivity(ctx, 12, Intent(ctx, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
             val nt = Notification.Builder(ctx, "mem_prayer")
                 .setSmallIcon(android.R.drawable.ic_dialog_info)

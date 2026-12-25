@@ -145,7 +145,7 @@ class WakeService : Service() {
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         return Notification.Builder(this, CH)
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-            .setContentTitle("MEM seni dinliyor")
+            .setContentTitle("Karrivan seni dinliyor")
             .setContentText(text)
             .setContentIntent(open)
             .setOngoing(true)
@@ -163,7 +163,7 @@ class WakeService : Service() {
 
     private fun startAsForeground() {
         val nm = getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(NotificationChannel(CH, "MEM sesle uyandırma", NotificationManager.IMPORTANCE_LOW))
+        nm.createNotificationChannel(NotificationChannel(CH, "Karrivan sesle uyandırma", NotificationManager.IMPORTANCE_LOW))
         val nt = notif("Başlıyor…")
         if (Build.VERSION.SDK_INT >= 29) {
             startForeground(1, nt, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
@@ -287,11 +287,11 @@ class WakeService : Service() {
         if (locked || !Settings.canDrawOverlays(this)) {
             try {
                 val nm = getSystemService(NotificationManager::class.java)
-                nm.createNotificationChannel(NotificationChannel(CH_ALERT, "MEM uyandı", NotificationManager.IMPORTANCE_HIGH))
+                nm.createNotificationChannel(NotificationChannel(CH_ALERT, "Karrivan uyandı", NotificationManager.IMPORTANCE_HIGH))
                 val pi = PendingIntent.getActivity(this, 7, i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
                 val nt = Notification.Builder(this, CH_ALERT)
                     .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-                    .setContentTitle("MEM seni duydu")
+                    .setContentTitle("Karrivan seni duydu")
                     .setContentText("Konuşmak için dokun")
                     .setContentIntent(pi)
                     .setFullScreenIntent(pi, true)

@@ -164,16 +164,16 @@ object PcRemote {
 
     // ---------------------------------------------------------------- ekranlar
     private fun exec(act: Activity, log: (String, String) -> Unit, cmd: String, args: JSONObject = JSONObject()) {
-        log("MEM", "💻 Gönderiliyor…")
+        log("Karrivan", "💻 Gönderiliyor…")
         Thread {
             val r = send(act, cmd, args)
-            act.runOnUiThread { log(if (r.ok) "MEM" else "Hata", (if (r.ok) "💻 " else "⚠️ ") + r.text) }
+            act.runOnUiThread { log(if (r.ok) "Karrivan" else "Hata", (if (r.ok) "💻 " else "⚠️ ") + r.text) }
         }.start()
     }
 
     /** Offhand (ekran ajanı) görevi: önce bilgisayarın açık olduğunu dener, sonra ilerlemeyi canlı gösterir. */
     private fun execAgent(act: Activity, log: (String, String) -> Unit, task: String) {
-        log("MEM", "🤖 Offhand: görev bilgisayara gönderiliyor…")
+        log("Karrivan", "🤖 Offhand: görev bilgisayara gönderiliyor…")
         Thread {
             val p = send(act, "ping", JSONObject(), 15)
             if (!p.ok) {
@@ -181,10 +181,10 @@ object PcRemote {
                 return@Thread
             }
             val r = send(act, "agent", JSONObject().put("task", task), 300) { prog ->
-                act.runOnUiThread { log("MEM", "🤖 $prog") }
+                act.runOnUiThread { log("Karrivan", "🤖 $prog") }
             }
             act.runOnUiThread {
-                log(if (r.ok) "MEM" else "Hata", (if (r.ok) "🤖 ✅ " else "🤖 ⚠️ ") + r.text)
+                log(if (r.ok) "Karrivan" else "Hata", (if (r.ok) "🤖 ✅ " else "🤖 ⚠️ ") + r.text)
                 notifyDone(act, r.ok, r.text)
             }
         }.start()
@@ -194,7 +194,7 @@ object PcRemote {
         try {
             val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
             if (android.os.Build.VERSION.SDK_INT >= 26) nm.createNotificationChannel(
-                android.app.NotificationChannel("mem_pc", "MEM bilgisayar", android.app.NotificationManager.IMPORTANCE_HIGH))
+                android.app.NotificationChannel("mem_pc", "Karrivan bilgisayar", android.app.NotificationManager.IMPORTANCE_HIGH))
             val b = if (android.os.Build.VERSION.SDK_INT >= 26) android.app.Notification.Builder(ctx, "mem_pc")
                 else android.app.Notification.Builder(ctx)
             nm.notify(7300, b.setSmallIcon(android.R.drawable.ic_dialog_info)
@@ -266,6 +266,34 @@ object PcRemote {
         add("💬  Bilgisayarda mesaj göster ve oku…") {
             prompt(act, "Bilgisayara mesaj", "ör. Yemek hazır") { exec(act, log, "say", JSONObject().put("text", it)) }
         }
+        add("🧠  Hafızayı eşitle") {
+            Thread {
+                val p = prefs(act)
+                fun load() = try {
+                    val a = org.json.JSONArray(p.getString("memory", "[]") ?: "[]")
+                    MutableList(a.length()) { a.getString(it) }
+                } catch (e: Exception) { mutableListOf<String>() }
+                val out = org.json.JSONArray()
+                var size = 0
+                for (x in load().asReversed()) {
+                    size += x.length + 3
+                    if (size > 1500) break
+                    out.put(x)
+                }
+                val r = send(act, "mem_sync", JSONObject().put("items", out))
+                val msg = try {
+                    if (!r.ok) "⚠️ " + r.text else {
+                        val got = org.json.JSONArray(r.text)
+                        val mine = load()
+                        var added = 0
+                        for (i in 0 until got.length()) if (got.getString(i) !in mine) { mine.add(got.getString(i)); added++ }
+                        p.edit().putString("memory", org.json.JSONArray(mine).toString()).apply()
+                        "🧠 Hafıza eşitlendi. Telefona $added yeni bilgi geldi."
+                    }
+                } catch (e: Exception) { "⚠️ Bilgisayar uygulamasını güncelle." }
+                act.runOnUiThread { log("Karrivan", msg) }
+            }.start()
+        }
         add("📥  Bilgisayar panosunu telefona al") {
             Thread {
                 val r = send(act, "get_clip")
@@ -273,7 +301,7 @@ object PcRemote {
                     if (r.ok) {
                         val cm = act.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
                         cm.setPrimaryClip(android.content.ClipData.newPlainText("PC", r.text))
-                        log("MEM", "💻 Bilgisayarın panosu telefona kopyalandı.")
+                        log("Karrivan", "💻 Bilgisayarın panosu telefona kopyalandı.")
                     } else log("Hata", "⚠️ " + r.text)
                 }
             }.start()
@@ -351,10 +379,10 @@ object PcRemote {
                 PinVault.saveText(act, "pc_code", normalize(raw))
                 prefs(act).edit().putString("pc_relay", relayEt.text.toString().trim().trimEnd('/')).apply()
                 dlg?.dismiss()
-                log("MEM", "💻 Kod kaydedildi, bilgisayar deneniyor…")
+                log("Karrivan", "💻 Kod kaydedildi, bilgisayar deneniyor…")
                 Thread {
                     val r = send(act, "ping")
-                    act.runOnUiThread { log(if (r.ok) "MEM" else "Hata", (if (r.ok) "💻 Bağlandı: " else "⚠️ ") + r.text) }
+                    act.runOnUiThread { log(if (r.ok) "Karrivan" else "Hata", (if (r.ok) "💻 Bağlandı: " else "⚠️ ") + r.text) }
                 }.start()
             }
         })
@@ -362,7 +390,7 @@ object PcRemote {
             box.addView(wideBtn(act, "🗑️  Bağlantıyı kaldır") {
                 PinVault.clearText(act, "pc_code")
                 dlg?.dismiss()
-                log("MEM", "💻 Bilgisayar bağlantısı kaldırıldı.")
+                log("Karrivan", "💻 Bilgisayar bağlantısı kaldırıldı.")
             })
         }
         val d = AlertDialog.Builder(act)
@@ -383,12 +411,12 @@ object PcRemote {
 
     fun action(act: Activity, a: JSONObject, log: (String, String) -> Unit) {
         if (!configured(act)) {
-            log("MEM", "💻 Önce ⚙ Ayarlar → BİLGİSAYAR → Bilgisayarım bölümünden bilgisayarı eşleştir.")
+            log("Karrivan", "💻 Önce ⚙ Ayarlar → BİLGİSAYAR → Bilgisayarım bölümünden bilgisayarı eşleştir.")
             return
         }
         val cmd = a.optString("command").trim().lowercase()
         if (cmd !in llmCmds) {
-            log("MEM", "💻 Bu bilgisayar komutunu bilmiyorum: $cmd")
+            log("Karrivan", "💻 Bu bilgisayar komutunu bilmiyorum: $cmd")
             return
         }
         val q = a.optString("query").trim()
@@ -407,7 +435,7 @@ object PcRemote {
                 "shutdown" -> confirmExec(act, log, "Bilgisayar kapatılsın mı?", cmd, args)
                 "restart" -> confirmExec(act, log, "Bilgisayar yeniden başlatılsın mı?", cmd, args)
                 "sleep" -> confirmExec(act, log, "Bilgisayar uyku moduna alınsın mı?", cmd, args)
-                "agent" -> if (text.isBlank()) log("MEM", "🤖 Bilgisayarda ne yapmamı istiyorsun?") else execAgent(act, log, text)
+                "agent" -> if (text.isBlank()) log("Karrivan", "🤖 Bilgisayarda ne yapmamı istiyorsun?") else execAgent(act, log, text)
                 else -> exec(act, log, cmd, args)
             }
         }

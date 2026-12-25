@@ -61,12 +61,12 @@ class AlarmReceiver : BroadcastReceiver() {
                 .putExtra("cmd", r.cmd).putExtra("routine", true).putExtra("nid", nid)
             try {
                 nm.createNotificationChannel(
-                    NotificationChannel("mem_remind", "MEM hatırlatıcılar", NotificationManager.IMPORTANCE_HIGH)
+                    NotificationChannel("mem_remind", "Karrivan hatırlatıcılar", NotificationManager.IMPORTANCE_HIGH)
                 )
                 val pi = PendingIntent.getActivity(c, nid, go, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
                 val nt = Notification.Builder(c, "mem_remind")
                     .setSmallIcon(android.R.drawable.ic_dialog_info)
-                    .setContentTitle("MEM rutini")
+                    .setContentTitle("Karrivan rutini")
                     .setContentText(r.cmd)
                     .setContentIntent(pi)
                     .setAutoCancel(true)
@@ -83,14 +83,14 @@ class AlarmReceiver : BroadcastReceiver() {
         if (kind == "remind") {
             try {
                 nm.createNotificationChannel(
-                    NotificationChannel("mem_remind", "MEM hatırlatıcılar", NotificationManager.IMPORTANCE_HIGH)
+                    NotificationChannel("mem_remind", "Karrivan hatırlatıcılar", NotificationManager.IMPORTANCE_HIGH)
                 )
                 val open = PendingIntent.getActivity(
                     c, id, Intent(c, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
                 )
                 val nt = Notification.Builder(c, "mem_remind")
                     .setSmallIcon(android.R.drawable.ic_dialog_info)
-                    .setContentTitle("MEM hatırlatıcı")
+                    .setContentTitle("Karrivan hatırlatıcı")
                     .setContentText(t)
                     .setContentIntent(open)
                     .setAutoCancel(true)
@@ -107,11 +107,11 @@ class AlarmReceiver : BroadcastReceiver() {
         val pi = PendingIntent.getActivity(c, id, go, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         try {
             nm.createNotificationChannel(
-                NotificationChannel("jarvis_send", "MEM zamanlı mesaj", NotificationManager.IMPORTANCE_HIGH)
+                NotificationChannel("jarvis_send", "Karrivan zamanlı mesaj", NotificationManager.IMPORTANCE_HIGH)
             )
             val nt = Notification.Builder(c, "jarvis_send")
                 .setSmallIcon(android.R.drawable.ic_dialog_info)
-                .setContentTitle("MEM: mesaj zamanı")
+                .setContentTitle("Karrivan: mesaj zamanı")
                 .setContentText("Göndermek için dokun: $t")
                 .setContentIntent(pi)
                 .setAutoCancel(true)

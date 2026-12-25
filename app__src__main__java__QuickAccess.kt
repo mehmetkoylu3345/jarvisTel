@@ -16,7 +16,7 @@ class MemTileService : TileService() {
     override fun onStartListening() {
         val t = qsTile ?: return
         t.state = Tile.STATE_INACTIVE
-        t.label = "MEM"
+        t.label = "Karrivan"
         t.updateTile()
     }
 

@@ -17,14 +17,14 @@ object CarMode {
         val prefs = ctx.getSharedPreferences("jarvis", Context.MODE_PRIVATE)
         try {
             val nm = ctx.getSystemService(NotificationManager::class.java)
-            nm.createNotificationChannel(NotificationChannel("mem_car", "MEM araba modu", NotificationManager.IMPORTANCE_LOW))
+            nm.createNotificationChannel(NotificationChannel("mem_car", "Karrivan araba modu", NotificationManager.IMPORTANCE_LOW))
             val i = Intent(ctx, MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                 .putExtra("car", true)
             val pi = PendingIntent.getActivity(ctx, 9, i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             val nt = Notification.Builder(ctx, "mem_car")
                 .setSmallIcon(android.R.drawable.ic_menu_directions)
-                .setContentTitle("🚗 MEM araba modu açık")
+                .setContentTitle("🚗 Karrivan araba modu açık")
                 .setContentText(
                     if (prefs.getBoolean("car_read", true)) "Gelen mesajları sesli okuyorum. Konuşmak için dokun."
                     else "Konuşmak için dokun."

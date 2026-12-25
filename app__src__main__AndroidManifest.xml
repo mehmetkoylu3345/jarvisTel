@@ -37,7 +37,7 @@
     <application
         android:name=".MemApp"
         android:icon="@drawable/ic_launcher"
-        android:label="MEM Personal Assistant"
+        android:label="Karrivan Personal Assistant"
         android:allowBackup="false"
         android:usesCleartextTraffic="true"
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
@@ -60,7 +60,7 @@
                 <category android:name="android.intent.category.DEFAULT"/>
                 <data android:mimeType="text/plain"/>
             </intent-filter>
-            <intent-filter android:label="MEM ile özetle/çevir">
+            <intent-filter android:label="Karrivan ile özetle/çevir">
                 <action android:name="android.intent.action.PROCESS_TEXT"/>
                 <category android:name="android.intent.category.DEFAULT"/>
                 <data android:mimeType="text/plain"/>
@@ -75,7 +75,7 @@
             android:enabled="false"
             android:exported="true"
             android:icon="@drawable/ic_tile"
-            android:label="MEM"
+            android:label="Karrivan"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter>
                 <action android:name="android.service.quicksettings.action.QS_TILE"/>
@@ -85,7 +85,7 @@
             android:name=".MemWidget"
             android:enabled="false"
             android:exported="true"
-            android:label="MEM">
+            android:label="Karrivan">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE"/>
             </intent-filter>
@@ -102,12 +102,13 @@
         <receiver android:name=".BootReceiver" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED"/>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
             </intent-filter>
         </receiver>
         <service
             android:name=".MemNotifService"
             android:exported="true"
-            android:label="MEM mesaj okuma"
+            android:label="Karrivan mesaj okuma"
             android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
             <intent-filter>
                 <action android:name="android.service.notification.NotificationListenerService"/>
@@ -125,7 +126,7 @@
         <service
             android:name=".JarvisService"
             android:exported="false"
-            android:label="MEM Personal Assistant"
+            android:label="Karrivan Personal Assistant"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter>
                 <action android:name="android.accessibilityservice.AccessibilityService"/>

@@ -32,7 +32,7 @@ class JarvisService : AccessibilityService() {
         fun screenInfo(): String {
             if (!isOn()) return "EKRAN_OKUMA_KAPALI: Erişilebilirlik hizmeti açık değil. Kullanıcıya ⚙ menüsünden açmasını söyle."
             if (!screenReadOn) return "EKRAN_OKUMA_KAPALI: Ekran okuma özelliği kapalı. Kullanıcıya ⚙ menüsünden “Ekran okuma” seçeneğini açmasını söyle."
-            if (lastScreen.isBlank()) return "Okunabilir bir ekran metni yakalanamadı. Kullanıcı önce başka bir uygulamada ilgili ekranı açıp sonra MEM’i çağırmalı."
+            if (lastScreen.isBlank()) return "Okunabilir bir ekran metni yakalanamadı. Kullanıcı önce başka bir uygulamada ilgili ekranı açıp sonra Karrivan’i çağırmalı."
             val age = (System.currentTimeMillis() - lastScreenTime) / 1000
             return "Ekran içeriği (uygulama: $lastScreenPkg, $age sn önce):\n" + lastScreen.take(5000)
         }
@@ -231,7 +231,7 @@ class JarvisService : AccessibilityService() {
             val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
             val wl = pm.newWakeLock(
                 PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP,
-                "MEM:unlock"
+                "Karrivan:unlock"
             )
             wl.acquire(15000)
         } catch (e: Exception) {}

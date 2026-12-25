@@ -1,12 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="acc_desc">MEM Personal Assistant, yalnızca sen komut verdiğinde WhatsApp’ta hazırlanan mesajı göndermek, ekranı kilitlemek, ana ekrana dönmek, ekran görüntüsü almak ve güç menüsünü açmak için kullanılır. İstersen ve açıkça onaylarsan, kilitli telefonu kayıtlı PIN ile açmak için de kullanılır.</string>
+    <string name="acc_desc">Karrivan Personal Assistant, yalnızca sen komut verdiğinde WhatsApp’ta hazırlanan mesajı göndermek, ekranı kilitlemek, ana ekrana dönmek, ekran görüntüsü almak ve güç menüsünü açmak için kullanılır. İstersen ve açıkça onaylarsan, kilitli telefonu kayıtlı PIN ile açmak için de kullanılır.</string>
     <string name="sc_listen">Dinle</string>
-    <string name="sc_listen_long">MEM’i dinlemeye başlat</string>
+    <string name="sc_listen_long">Karrivan’i dinlemeye başlat</string>
     <string name="sc_morning">Sabah özeti</string>
     <string name="sc_morning_long">Sabah özetimi ver</string>
     <string name="sc_torch">Fener</string>
     <string name="sc_torch_long">Feneri aç</string>
     <string name="sc_settings">Ayarlar</string>
-    <string name="sc_settings_long">MEM ayarlarını aç</string>
+    <string name="sc_settings_long">Karrivan ayarlarını aç</string>
 </resources>

@@ -86,11 +86,11 @@ object Scheduled {
                 try {
                     val nm = ctx.getSystemService(NotificationManager::class.java)
                     nm.createNotificationChannel(
-                        NotificationChannel("mem_remind", "MEM hatırlatıcılar", NotificationManager.IMPORTANCE_HIGH)
+                        NotificationChannel("mem_remind", "Karrivan hatırlatıcılar", NotificationManager.IMPORTANCE_HIGH)
                     )
                     val nt = Notification.Builder(ctx, "mem_remind")
                         .setSmallIcon(android.R.drawable.ic_dialog_info)
-                        .setContentTitle("MEM: telefon kapalıyken kaçan planlı öğe")
+                        .setContentTitle("Karrivan: telefon kapalıyken kaçan planlı öğe")
                         .setContentText((if (s.who.isNotEmpty()) s.who else s.n) + ": " + s.text)
                         .setAutoCancel(true)
                         .build()
