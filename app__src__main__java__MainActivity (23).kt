@@ -2647,7 +2647,13 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             Hc("Konum izni", { hasLocationPerm() }, { askPerms() }),
             Hc("Takvim izni", { has(Manifest.permission.READ_CALENDAR) }, { askPerms() }),
             Hc("Bildirim izni", { Build.VERSION.SDK_INT < 33 || has(Manifest.permission.POST_NOTIFICATIONS) }, { askPerms() }),
-            Hc("Erişilebilirlik hizmeti", { JarvisService.isOn() }, { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }),
+            Hc("Yapay zekâ anahtarı", { apiKey().isNotEmpty() }, { askKey() }),
+            Hc(if (!JarvisService.isOn() && (Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: "")
+                    .contains("$packageName/")) "Erişilebilirlik açık ama yanıt vermiyor: kapatıp aç" else "Erişilebilirlik hizmeti",
+                { JarvisService.isOn() }, { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }),
+            Hc("Tam zamanlı alarm izni",
+                { Build.VERSION.SDK_INT !in 31..32 || (getSystemService(Context.ALARM_SERVICE) as AlarmManager).canScheduleExactAlarms() },
+                { if (Build.VERSION.SDK_INT >= 31) startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:$packageName"))) }),
             Hc("Mesaj okuma (bildirim erişimi)", { MemNotifService.connected }, { openNotifAccess() }),
             Hc("Üstte göster izni", { Settings.canDrawOverlays(this) }, {
                 startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
