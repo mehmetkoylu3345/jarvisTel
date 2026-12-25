@@ -88,30 +88,25 @@ class WakeService : Service() {
         fun matches(text: String, nickRaw: String): Boolean {
             val words = norm(text).split(" ").filter { it.isNotBlank() }
             if (words.isEmpty()) return false
-            val joined = words.joinToString("")
             for (variant in nickRaw.split(",")) {
                 val n = norm(variant).filter { it.isLetterOrDigit() || it == ' ' }.trim()
                 if (n.length < 3) continue
                 val k = n.split(" ").filter { it.isNotBlank() }.size
-                val wordTol = if (n.length < 5) 0 else if (n.length < 9) 1 else 2
-                if (k > 0 && words.size >= k) {
-                    for (i in 0..(words.size - k)) {
-                        val cand = words.subList(i, i + k).joinToString(" ")
-                        if (lev(cand, n) <= wordTol) return true
-                    }
-                }
-                val nn = n.replace(" ", "")
-                if (nn.length >= 5) {
-                    val t2 = if (nn.length < 8) 1 else 2
-                    for (len in (nn.length - 1)..(nn.length + 1)) {
-                        if (len > joined.length) continue
-                        for (st in 0..(joined.length - len)) {
-                            if (lev(joined.substring(st, st + len), nn) <= t2) return true
-                        }
-                    }
+                val tol = if (n.length < 6) 0 else 1
+                // yalnızca ilk iki konumda ara ("hey asistan" gibi)
+                for (i in 0..1) {
+                    if (i + k > words.size) break
+                    if (lev(words.subList(i, i + k).joinToString(" "), n) <= tol) return true
                 }
             }
             return false
+        }
+
+        fun confident(json: JSONObject, min: Double): Boolean {
+            val arr = json.optJSONArray("result") ?: return true
+            val count = minOf(arr.length(), 2)
+            if (count == 0) return true
+            return (0 until count).maxOf { arr.getJSONObject(it).optDouble("conf", 1.0) } >= min
         }
     }
 
@@ -207,6 +202,8 @@ class WakeService : Service() {
             model = m
             val r = Recognizer(m, 16000.0f)
             rec = r
+            r.setWords(true)
+            val audio = getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
             val minBuf = AudioRecord.getMinBufferSize(16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
             val buf = ShortArray(4000)
             while (alive) {
@@ -221,6 +218,13 @@ class WakeService : Service() {
                     setState("Duraklatıldı (konuşma sırasında)")
                     ar = release(ar)
                     Thread.sleep(500)
+                    continue
+                }
+                // telefonda video/müzik çalarken dinleme: kendi sesinden uyanmasın
+                if (audio.isMusicActive && !prefs.getBoolean("wake_in_media", false)) {
+                    setState("Beklemede: medya çalıyor")
+                    ar = release(ar)
+                    Thread.sleep(1000)
                     continue
                 }
                 setState("Dinliyor")
@@ -247,13 +251,12 @@ class WakeService : Service() {
                     continue
                 }
                 val nick = prefs.getString("nick", "") ?: ""
-                val text = if (r.acceptWaveForm(buf, n)) {
-                    JSONObject(r.result).optString("text")
-                } else {
-                    JSONObject(r.partialResult).optString("partial")
-                }
+                // yarım (partial) tahminlerle uyanma; yalnızca biten cümleye bak
+                val done = r.acceptWaveForm(buf, n)
+                val json = JSONObject(if (done) r.result else r.partialResult)
+                val text = json.optString(if (done) "text" else "partial")
                 if (text.isNotBlank()) lastHeard = text
-                if (nick.isNotBlank() && matches(text, nick)) {
+                if (done && nick.isNotBlank() && matches(text, nick) && confident(json, if (prefs.getBoolean("wake_loose", false)) 0.6 else 0.85)) {
                     wake()
                     r.reset()
                 }
@@ -261,6 +264,7 @@ class WakeService : Service() {
         } catch (e: InterruptedException) {
         } catch (e: Throwable) {
             lastHeard = "HATA: " + (e.message ?: e.javaClass.simpleName)
+            CrashLog.record(this, "sesle uyandırma", e, false)
             state = "Hata"
         } finally {
             release(ar)

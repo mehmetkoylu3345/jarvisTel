@@ -141,6 +141,12 @@ class JarvisService : AccessibilityService() {
         BatteryAlert.ensure(this)
     }
 
+    override fun onUnbind(intent: android.content.Intent?): Boolean {
+        if (inst === this) inst = null
+        handler.removeCallbacksAndMessages(null)
+        return super.onUnbind(intent)
+    }
+
     override fun onDestroy() {
         if (inst === this) inst = null
         super.onDestroy()
@@ -163,11 +169,13 @@ class JarvisService : AccessibilityService() {
         if (trySend()) armedUntil = 0
     }
 
-    private fun trySend(): Boolean {
-        val root = rootInActiveWindow ?: return false
-        val pkg = root.packageName?.toString() ?: return false
-        if (!pkg.startsWith("com.whatsapp")) return false
-        return findSend(root)
+    private fun trySend(): Boolean = try {
+        val root = rootInActiveWindow
+        val pkg = root?.packageName?.toString()
+        pkg != null && pkg.startsWith("com.whatsapp") && findSend(root)
+    } catch (e: Exception) {
+        CrashLog.record(this, "erişilebilirlik: mesaj gönderme", e, false)
+        false
     }
 
     private fun findSend(n: AccessibilityNodeInfo?): Boolean {
@@ -244,7 +252,7 @@ class JarvisService : AccessibilityService() {
                 finishUnlock(false, "zaman aşımı (PIN ekranı bulunamadı)")
                 return
             }
-            if (findDigit(rootInActiveWindow, '1') != null) {
+            if (runCatching { findDigit(rootInActiveWindow, '1') }.getOrNull() != null) {
                 typePin()
             } else {
                 unlockLog = "PIN ekranı aranıyor ($unlockTries)"
@@ -303,17 +311,17 @@ class JarvisService : AccessibilityService() {
         var idx = 0
         val step = object : Runnable {
             override fun run() {
-                val root = rootInActiveWindow
+                val root = runCatching { rootInActiveWindow }.getOrNull()
                 if (idx < digits.length) {
-                    val node = findDigit(root, digits[idx])
-                    if (node == null || !clickNode(node)) {
+                    val clicked = runCatching { clickNode(findDigit(root, digits[idx])) }.getOrDefault(false)
+                    if (!clicked) {
                         finishUnlock(false, "tuş bulunamadı (${digits[idx]})")
                         return
                     }
                     idx++
                     handler.postDelayed(this, 220)
                 } else {
-                    clickEnter(root)
+                    runCatching { clickEnter(root) }
                     handler.postDelayed({
                         if (keyguardLocked()) finishUnlock(false, "PIN kabul edilmedi") else finishUnlock(true, "")
                     }, 1600)

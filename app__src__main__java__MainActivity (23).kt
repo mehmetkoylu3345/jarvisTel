@@ -400,6 +400,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     override fun onDestroy() {
         recognizer?.destroy()
         tts?.shutdown()
+        // dinleme yarıda kapanırsa uyandırma 60 sn sağır kalmasın
+        WakeService.pauseFor(1500)
         super.onDestroy()
     }
 
@@ -2802,6 +2804,12 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
         // ---- izinler ve sistem
         val s7 = section("🛠️  İZİNLER VE SİSTEM")
+        swRow(s7, "🎬", "Medya çalarken de dinle", "uyandırma video müzik asistan",
+            { "Açıkken video sesi yanlışlıkla uyandırabilir" },
+            { prefs.getBoolean("wake_in_media", false) }) { prefs.edit().putBoolean("wake_in_media", it).apply() }
+        swRow(s7, "👂", "Hassas uyandırma", "uyandırma hassasiyet duymuyor asistan",
+            { "Seni duymakta zorlanırsa aç" },
+            { prefs.getBoolean("wake_loose", false) }) { prefs.edit().putBoolean("wake_loose", it).apply() }
         navRow(s7, "♿", "Erişilebilirlik hizmeti", "erişilebilirlik hizmet otomatik gönder kilit",
             { onOff(JarvisService.isOn()) }) { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
         navRow(s7, "🔓", "İzinleri ver", "izin mikrofon rehber konum takvim bildirim",
