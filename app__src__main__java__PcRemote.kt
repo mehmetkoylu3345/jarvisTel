@@ -183,8 +183,25 @@ object PcRemote {
             val r = send(act, "agent", JSONObject().put("task", task), 300) { prog ->
                 act.runOnUiThread { log("MEM", "🤖 $prog") }
             }
-            act.runOnUiThread { log(if (r.ok) "MEM" else "Hata", (if (r.ok) "🤖 ✅ " else "🤖 ⚠️ ") + r.text) }
+            act.runOnUiThread {
+                log(if (r.ok) "MEM" else "Hata", (if (r.ok) "🤖 ✅ " else "🤖 ⚠️ ") + r.text)
+                notifyDone(act, r.ok, r.text)
+            }
         }.start()
+    }
+
+    private fun notifyDone(ctx: Context, ok: Boolean, text: String) {
+        try {
+            val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+            if (android.os.Build.VERSION.SDK_INT >= 26) nm.createNotificationChannel(
+                android.app.NotificationChannel("mem_pc", "MEM bilgisayar", android.app.NotificationManager.IMPORTANCE_HIGH))
+            val b = if (android.os.Build.VERSION.SDK_INT >= 26) android.app.Notification.Builder(ctx, "mem_pc")
+                else android.app.Notification.Builder(ctx)
+            nm.notify(7300, b.setSmallIcon(android.R.drawable.ic_dialog_info)
+                .setContentTitle(if (ok) "Bilgisayardaki görev bitti ✅" else "Görev tamamlanamadı ⚠️")
+                .setContentText(text.take(120)).setAutoCancel(true).build())
+        } catch (e: Exception) {
+        }
     }
 
     private fun confirmExec(act: Activity, log: (String, String) -> Unit, question: String, cmd: String, args: JSONObject = JSONObject()) {
@@ -248,6 +265,18 @@ object PcRemote {
         }
         add("💬  Bilgisayarda mesaj göster ve oku…") {
             prompt(act, "Bilgisayara mesaj", "ör. Yemek hazır") { exec(act, log, "say", JSONObject().put("text", it)) }
+        }
+        add("📥  Bilgisayar panosunu telefona al") {
+            Thread {
+                val r = send(act, "get_clip")
+                act.runOnUiThread {
+                    if (r.ok) {
+                        val cm = act.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                        cm.setPrimaryClip(android.content.ClipData.newPlainText("PC", r.text))
+                        log("MEM", "💻 Bilgisayarın panosu telefona kopyalandı.")
+                    } else log("Hata", "⚠️ " + r.text)
+                }
+            }.start()
         }
         add("📋  Bilgisayar panosuna metin gönder…") {
             prompt(act, "Panoya gönder", "Kopyalanacak metin") { exec(act, log, "clip", JSONObject().put("text", it)) }
