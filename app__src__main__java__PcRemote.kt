@@ -266,6 +266,41 @@ object PcRemote {
         add("💬  Bilgisayarda mesaj göster ve oku…") {
             prompt(act, "Bilgisayara mesaj", "ör. Yemek hazır") { exec(act, log, "say", JSONObject().put("text", it)) }
         }
+        add("📝  Listeleri eşitle") {
+            Thread {
+                val p = prefs(act)
+                fun load() = try { JSONObject(p.getString("lists", "{}") ?: "{}") } catch (e: Exception) { JSONObject() }
+                val out = JSONObject()
+                val all = load()
+                for (name in all.keys()) {
+                    val src = all.optJSONArray(name) ?: continue
+                    val dst = org.json.JSONArray()
+                    out.put(name, dst)
+                    for (i in src.length() - 1 downTo 0) {
+                        if (out.toString().length + src.getString(i).length > 1500) break
+                        dst.put(src.getString(i))
+                    }
+                }
+                val r = send(act, "list_sync", JSONObject().put("lists", out))
+                val msg = try {
+                    if (!r.ok) "⚠️ " + r.text else {
+                        val got = JSONObject(r.text)
+                        val mine = load()
+                        var added = 0
+                        for (name in got.keys()) {
+                            val dst = mine.optJSONArray(name) ?: org.json.JSONArray()
+                            val have = (0 until dst.length()).map { dst.getString(it) }.toSet()
+                            val src = got.getJSONArray(name)
+                            for (i in 0 until src.length()) if (src.getString(i) !in have) { dst.put(src.getString(i)); added++ }
+                            mine.put(name, dst)
+                        }
+                        p.edit().putString("lists", mine.toString()).apply()
+                        "📝 Listeler eşitlendi. Telefona $added yeni öğe geldi."
+                    }
+                } catch (e: Exception) { "⚠️ Bilgisayar uygulamasını güncelle." }
+                act.runOnUiThread { log("Karrivan", msg) }
+            }.start()
+        }
         add("🧠  Hafızayı eşitle") {
             Thread {
                 val p = prefs(act)
