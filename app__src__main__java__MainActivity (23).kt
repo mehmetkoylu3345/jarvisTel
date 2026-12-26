@@ -2816,6 +2816,15 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         swRow(s7, "👂", "Hassas uyandırma", "uyandırma hassasiyet duymuyor asistan",
             { "Seni duymakta zorlanırsa aç" },
             { prefs.getBoolean("wake_loose", false) }) { prefs.edit().putBoolean("wake_loose", it).apply() }
+        navRow(s7, "📜", "İşlem günlüğü", "işlem günlük geçmiş ne yaptı kayıt",
+            { "Son yapılan işlemler · dokun, gör" }) {
+            android.app.AlertDialog.Builder(this)
+                .setTitle("İşlem günlüğü")
+                .setMessage(ActivityLog.get(this).ifEmpty { "Henüz kayıt yok." })
+                .setPositiveButton("Kapat", null)
+                .setNegativeButton("Temizle") { _, _ -> ActivityLog.clear(this) }
+                .show()
+        }
         navRow(s7, "♿", "Erişilebilirlik hizmeti", "erişilebilirlik hizmet otomatik gönder kilit",
             { onOff(JarvisService.isOn()) }) { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
         navRow(s7, "🔓", "İzinleri ver", "izin mikrofon rehber konum takvim bildirim",
@@ -5854,6 +5863,7 @@ Genel sorular, çeviri, hesaplama ve sohbet için action null olsun ve say alan�
         val type = a.optString("type")
         val text = a.optString("text")
         val query = a.optString("query").ifEmpty { text }
+        ActivityLog.add(this, type)
         try {
             when (type) {
                 "whatsapp", "call", "sms" -> contactAction(type, a, text)
