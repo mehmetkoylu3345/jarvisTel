@@ -36,14 +36,14 @@ jobs:
       - run: gradle assembleDebug --no-daemon
         env:
           MEM_KS_PASS: ${{ secrets.MEM_KS_PASS }}
-      - name: APK adını MEM yap
-        run: cp app/build/outputs/apk/debug/app-debug.apk MEM.apk
+      - name: APK adını Karrivan yap
+        run: cp app/build/outputs/apk/debug/app-debug.apk Karrivan.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: karrivan-APK
-          path: karrivan.apk
+          name: Karrivan-APK
+          path: Karrivan.apk
       - name: Sürümü yayınla (Releases)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "build-${{ github.run_number }}" MEM.apk --target "$GITHUB_SHA" --title "MEM build ${{ github.run_number }}" --notes "Otomatik derleme" --latest
+          gh release create "build-${{ github.run_number }}" Karrivan.apk --target "$GITHUB_SHA" --title "Karrivan build ${{ github.run_number }}" --notes "Otomatik derleme" --latest
