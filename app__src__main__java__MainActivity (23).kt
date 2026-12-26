@@ -2826,6 +2826,23 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         swRow(s7, "🔎", "Telefonumu bul", "telefonumu bul alarm bilgisayar kayıp",
             { "Bilgisayardan alarm çaldır; arka planda dinler, biraz pil harcar" },
             { prefs.getBoolean("find_phone", false) }) { prefs.edit().putBoolean("find_phone", it).apply(); FindService.sync(this) }
+        navRow(s7, "🎭", "Kişilik", "kişilik üslup normal pasif agresif",
+            { "Şu an: " + prefs.getString("personality", "normal") + " · dokun, değiştir" }) {
+            val names = arrayOf("normal", "pasif", "agresif", "küfürcü", "anne")
+            android.app.AlertDialog.Builder(this).setTitle("Kişilik")
+                .setItems(names) { _, i ->
+                    prefs.edit().putString("personality", names[i]).apply()
+                    android.widget.Toast.makeText(this, "Kişilik: " + names[i], android.widget.Toast.LENGTH_SHORT).show()
+                }.show()
+        }
+        navRow(s7, "🧑", "Cinsiyet (isteğe bağlı)", "cinsiyet erkek kadın oğlum kızım anne",
+            { "Şu an: " + prefs.getString("gender", "").orEmpty().ifEmpty { "belirtilmedi" } }) {
+            android.app.AlertDialog.Builder(this).setTitle("Cinsiyet")
+                .setItems(arrayOf("Belirtme", "Erkek", "Kadın")) { _, i ->
+                    prefs.edit().putString("gender", arrayOf("", "erkek", "kadın")[i]).apply()
+                    android.widget.Toast.makeText(this, "Kaydedildi", android.widget.Toast.LENGTH_SHORT).show()
+                }.show()
+        }
         navRow(s7, "📜", "İşlem günlüğü", "işlem günlük geçmiş ne yaptı kayıt",
             { "Son yapılan işlemler · dokun, gör" }) {
             android.app.AlertDialog.Builder(this)
@@ -4282,7 +4299,22 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
 
     // ------------------------------------------------------------ yapay zeka
 
-    private fun sys(): String = """Sen Karrivan Personal Assistant adında, Türkçe konuşan bir telefon asistanısın. ${nickInfo()} ${memInfo()}SADECE tek bir JSON nesnesi döndür, başka hiçbir şey yazma:
+    private fun styleInfo(): String {
+        val tone = when (prefs.getString("personality", "normal")) {
+            "pasif" -> "sakin, çekingen ve yumuşak"
+            "agresif" -> "sert, iğneleyici ve sabırsız (hakaret ve küfür yok)"
+            "küfürcü" -> "argo ve küfürlü, sert kanka tarzı (cinsel, aileye, dine ya da kimliğe yönelik küfür ve aşağılama yok)"
+            "anne" -> "şefkatli, meraklı ve yumuşak anne gibi (" + when (prefs.getString("gender", "")) {
+                "erkek" -> "kullanıcıya oğlum diye seslen"
+                "kadın" -> "kullanıcıya kızım diye seslen"
+                else -> "canım ya da yavrum diye seslen, cinsiyet varsayma"
+            } + ")"
+            else -> return ""
+        }
+        return "\"say\" alanında $tone bir üslupla konuş. Üslup yalnızca ifade biçimidir: bilgiler, sayılar, uyarılar ve seçilen action aynı ve doğru olmalı. Mesaj taslaklarına üslubu yansıtma. Kullanıcı üzgün ya da acil durumdaysa üslubu bırak. "
+    }
+
+    private fun sys(): String = """Sen Karrivan Personal Assistant adında, Türkçe konuşan bir telefon asistanısın. ${nickInfo()} ${memInfo()}${styleInfo()}SADECE tek bir JSON nesnesi döndür, başka hiçbir şey yazma:
 {"say":"Türkçe cevap","action":null veya {"type":"...","contact":"","number":"","email":"","text":"","schedule":false,"hour":0,"minute":0,"date":"","seconds":0,"query":"","url":"","command":"","play":false,"set":-1,"delta":0,"amount":0}}
 type değerleri ve kullanımı:
 - whatsapp, call, sms: contact (rehberdeki ad), text (mesaj, kullanıcının dediği gibi doğal ve düzgün). Belirli saatte gönderme için schedule true, hour, minute (24 saat), gerekirse date (YYYY-MM-DD).
