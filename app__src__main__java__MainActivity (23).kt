@@ -1841,6 +1841,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         super.onActivityResult(req, res, data)
         if (res != RESULT_OK) return
         val uri = data?.data ?: return
+        if (req == FocusPark.RECEIPT) {
+            FocusPark.receipt(this, uri, apiKey()) { log("Karrivan", it) }
+            return
+        }
         if (req == PcRemote.FILE_REQUEST) {
             PcRemote.sendFile(this, uri)
             return
@@ -5219,6 +5223,10 @@ Genel sorular, çeviri, hesaplama ve sohbet için action null olsun ve say alan�
             log("Sen", q)
             setHandsFree(false)
             log("Karrivan", "🎧 Eller serbest mod kapandı.")
+            return
+        }
+        if (forced == null && !textOnly && FocusPark.handle(this, q) { log("Karrivan", it) }) {
+            log("Sen", q)
             return
         }
         if (forced == null && !skipShortcut) {
