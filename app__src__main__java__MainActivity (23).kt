@@ -1841,6 +1841,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         super.onActivityResult(req, res, data)
         if (res != RESULT_OK) return
         val uri = data?.data ?: return
+        if (req == PcRemote.FILE_REQUEST) {
+            PcRemote.sendFile(this, uri)
+            return
+        }
         try {
             if (req == 7001) {
                 contentResolver.openOutputStream(uri)?.use { it.write(pendingBackup.toByteArray(Charsets.UTF_8)) }
@@ -2816,6 +2820,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         swRow(s7, "👂", "Hassas uyandırma", "uyandırma hassasiyet duymuyor asistan",
             { "Seni duymakta zorlanırsa aç" },
             { prefs.getBoolean("wake_loose", false) }) { prefs.edit().putBoolean("wake_loose", it).apply() }
+        swRow(s7, "📶", "Wi-Fi ile dosya gönderme", "wifi dosya gönder bilgisayar",
+            { "Aynı ağdayken 30 MB'a kadar; bilgisayarda da açık olmalı" },
+            { prefs.getBoolean("lan_transfer", false) }) { prefs.edit().putBoolean("lan_transfer", it).apply() }
         navRow(s7, "📜", "İşlem günlüğü", "işlem günlük geçmiş ne yaptı kayıt",
             { "Son yapılan işlemler · dokun, gör" }) {
             android.app.AlertDialog.Builder(this)

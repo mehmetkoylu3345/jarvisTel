@@ -39,6 +39,69 @@ object PcRemote {
     class Reply(val ok: Boolean, val text: String)
     class Keys(val topicC: String, val topicR: String, val key: ByteArray)
 
+    const val FILE_REQUEST = 7420
+
+    fun sendFile(act: android.app.Activity, uri: android.net.Uri) {
+        fun say(t: String) = act.runOnUiThread { android.widget.Toast.makeText(act, t, android.widget.Toast.LENGTH_LONG).show() }
+        say("Dosya gönderiliyor…")
+        val lan = prefs(act).getBoolean("lan_transfer", false)
+        val limit = if (lan) 30_000_000 else 2_000_000
+        Thread {
+            try {
+                var name = "dosya"
+                act.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
+                    ?.use { if (it.moveToFirst()) name = it.getString(0) ?: name }
+                val data = act.contentResolver.openInputStream(uri)!!.use { input ->
+                    val out = java.io.ByteArrayOutputStream()
+                    val buf = ByteArray(8192)
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        out.write(buf, 0, n)
+                        if (out.size() > limit) throw Exception("Dosya sınırdan büyük (${limit / 1_000_000} MB).")
+                    }
+                    out.toByteArray()
+                }
+                // her dosya için tek kullanımlık anahtar; anahtar yalnızca şifreli komutla gider
+                val rnd = java.security.SecureRandom()
+                val key = ByteArray(32).also { rnd.nextBytes(it) }
+                val nonce = ByteArray(12).also { rnd.nextBytes(it) }
+                val c = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+                c.init(javax.crypto.Cipher.ENCRYPT_MODE, javax.crypto.spec.SecretKeySpec(key, "AES"), javax.crypto.spec.GCMParameterSpec(128, nonce))
+                c.updateAAD("mem1f".toByteArray())
+                val body = nonce + c.doFinal(data)
+                if (lan) {
+                    val start = send(act, "lan_start", JSONObject().put("name", name)
+                        .put("key", java.util.Base64.getEncoder().encodeToString(key)), 30)
+                    if (!start.ok) throw Exception(start.text)
+                    val info = JSONObject(start.text)
+                    java.net.Socket().use { s ->
+                        s.connect(java.net.InetSocketAddress(info.getString("ip"), info.getInt("port")), 7000)
+                        s.soTimeout = 30000
+                        s.getOutputStream().write(body)
+                        s.shutdownOutput()
+                        val reply = s.getInputStream().bufferedReader().readText()
+                        say(if (reply.isNotEmpty()) "📤 $reply" else "⚠️ Bilgisayar dosyayı kabul etmedi.")
+                    }
+                    return@Thread
+                }
+                val topic = "kf" + ByteArray(16).also { rnd.nextBytes(it) }.joinToString("") { "%02x".format(it) }
+                val conn = java.net.URL("${relay(act)}/$topic").openConnection() as java.net.HttpURLConnection
+                conn.requestMethod = "PUT"
+                conn.doOutput = true
+                conn.setRequestProperty("Filename", "veri.bin")
+                conn.outputStream.use { it.write(body) }
+                if (conn.responseCode !in 200..299) throw Exception("Aktarım sunucusu kabul etmedi (${conn.responseCode}).")
+                val url = JSONObject(conn.inputStream.bufferedReader().readText()).getJSONObject("attachment").getString("url")
+                val r = send(act, "get_file", JSONObject().put("url", url).put("name", name)
+                    .put("key", java.util.Base64.getEncoder().encodeToString(key)), 60)
+                say((if (r.ok) "📤 " else "⚠️ ") + r.text)
+            } catch (e: Exception) {
+                say("⚠️ Gönderilemedi: ${e.message}")
+            }
+        }.start()
+    }
+
     private fun prefs(c: Context) = c.getSharedPreferences("jarvis", Context.MODE_PRIVATE)
     private fun dp(c: Context, v: Int): Int = (v * c.resources.displayMetrics.density).toInt()
 
@@ -272,6 +335,11 @@ object PcRemote {
                 val r = send(act, "notif_show", JSONObject().put("text", text))
                 act.runOnUiThread { log("Karrivan", (if (r.ok) "🔔 " else "⚠️ ") + r.text) }
             }.start()
+        }
+        add("📤  Bilgisayara dosya gönder (Wi-Fi açıksa 30 MB, değilse 2 MB)") {
+            val i = android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT)
+                .addCategory(android.content.Intent.CATEGORY_OPENABLE).setType("*/*")
+            act.startActivityForResult(i, FILE_REQUEST)
         }
         add("📝  Listeleri eşitle") {
             Thread {
