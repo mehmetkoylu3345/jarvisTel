@@ -266,6 +266,13 @@ object PcRemote {
         add("💬  Bilgisayarda mesaj göster ve oku…") {
             prompt(act, "Bilgisayara mesaj", "ör. Yemek hazır") { exec(act, log, "say", JSONObject().put("text", it)) }
         }
+        add("🔔  Bildirim özetini bilgisayara gönder") {
+            Thread {
+                val text = MemNotifService.allSummary().take(1500)
+                val r = send(act, "notif_show", JSONObject().put("text", text))
+                act.runOnUiThread { log("Karrivan", (if (r.ok) "🔔 " else "⚠️ ") + r.text) }
+            }.start()
+        }
         add("📝  Listeleri eşitle") {
             Thread {
                 val p = prefs(act)
