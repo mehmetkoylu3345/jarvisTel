@@ -2823,6 +2823,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         swRow(s7, "📶", "Wi-Fi ile dosya gönderme", "wifi dosya gönder bilgisayar",
             { "Aynı ağdayken 30 MB'a kadar; bilgisayarda da açık olmalı" },
             { prefs.getBoolean("lan_transfer", false) }) { prefs.edit().putBoolean("lan_transfer", it).apply() }
+        swRow(s7, "🔎", "Telefonumu bul", "telefonumu bul alarm bilgisayar kayıp",
+            { "Bilgisayardan alarm çaldır; arka planda dinler, biraz pil harcar" },
+            { prefs.getBoolean("find_phone", false) }) { prefs.edit().putBoolean("find_phone", it).apply(); FindService.sync(this) }
         navRow(s7, "📜", "İşlem günlüğü", "işlem günlük geçmiş ne yaptı kayıt",
             { "Son yapılan işlemler · dokun, gör" }) {
             android.app.AlertDialog.Builder(this)

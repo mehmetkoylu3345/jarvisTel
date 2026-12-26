@@ -41,6 +41,41 @@ object PcRemote {
 
     const val FILE_REQUEST = 7420
 
+    private fun pullFile(act: android.app.Activity) {
+        fun say(t: String) = act.runOnUiThread { android.widget.Toast.makeText(act, t, android.widget.Toast.LENGTH_LONG).show() }
+        say("Dosya isteniyor…")
+        Thread {
+            try {
+                val key = ByteArray(32).also { java.security.SecureRandom().nextBytes(it) }
+                val r = send(act, "pull_file", JSONObject().put("key", java.util.Base64.getEncoder().encodeToString(key)), 90)
+                if (!r.ok) throw Exception(r.text)
+                val info = JSONObject(r.text)
+                val url = info.getString("url")
+                if (!url.startsWith(relay(act) + "/file/")) throw Exception("Dosya adresi kabul edilmedi.")
+                val body = java.net.URL(url).openStream().use { it.readBytes() }
+                val c = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+                c.init(javax.crypto.Cipher.DECRYPT_MODE, javax.crypto.spec.SecretKeySpec(key, "AES"),
+                    javax.crypto.spec.GCMParameterSpec(128, body, 0, 12))
+                c.updateAAD("mem1f".toByteArray())
+                val data = c.doFinal(body, 12, body.size - 12)
+                val name = info.getString("name").substringAfterLast('/').substringAfterLast('\\')
+                if (android.os.Build.VERSION.SDK_INT >= 29) {
+                    val v = android.content.ContentValues()
+                    v.put(android.provider.MediaStore.Downloads.DISPLAY_NAME, name)
+                    val uri = act.contentResolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, v)!!
+                    act.contentResolver.openOutputStream(uri)!!.use { it.write(data) }
+                    say("📥 İndirilenler'e kaydedildi: $name")
+                } else {
+                    val f = java.io.File(act.getExternalFilesDir(null), name)
+                    f.writeBytes(data)
+                    say("📥 Kaydedildi: ${f.absolutePath}")
+                }
+            } catch (e: Exception) {
+                say("⚠️ Alınamadı: ${e.message}")
+            }
+        }.start()
+    }
+
     fun sendFile(act: android.app.Activity, uri: android.net.Uri) {
         fun say(t: String) = act.runOnUiThread { android.widget.Toast.makeText(act, t, android.widget.Toast.LENGTH_LONG).show() }
         say("Dosya gönderiliyor…")
@@ -341,6 +376,7 @@ object PcRemote {
                 .addCategory(android.content.Intent.CATEGORY_OPENABLE).setType("*/*")
             act.startActivityForResult(i, FILE_REQUEST)
         }
+        add("📥  Bilgisayardan dosya al") { pullFile(act) }
         add("📝  Listeleri eşitle") {
             Thread {
                 val p = prefs(act)

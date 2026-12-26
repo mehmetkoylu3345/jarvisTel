@@ -122,10 +122,11 @@ object Routines {
 
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(c: Context, i: Intent) {
-        if (i.action == Intent.ACTION_BOOT_COMPLETED) {
+        if (i.action == Intent.ACTION_BOOT_COMPLETED || i.action == Intent.ACTION_MY_PACKAGE_REPLACED) {
             Routines.rescheduleAll(c)
             Scheduled.rescheduleAll(c)
             BatteryAlert.ensure(c)
+            FindService.sync(c)
             PrayerAlerts.refreshAsync(c)
         }
     }
